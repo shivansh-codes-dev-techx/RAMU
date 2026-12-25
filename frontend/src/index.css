@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ramu-bg: #F8FAF5;
+  --color-ramu-dark: #174D35;
+  --color-ramu-text: #26352B;
+  --color-ramu-accent: #27834B;
+}
+
+@layer base {
+  body {
+    @apply bg-ramu-bg text-ramu-text;
+  }
+}

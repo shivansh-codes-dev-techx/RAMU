@@ -1,0 +1,185 @@
+{
+  "version": "1.0",
+  "datasets": [
+    {
+      "id": "data_gov_mandi_variety_daily_35985678",
+      "name": "Variety-wise Daily Market Prices Data of Commodity",
+      "provider": "data.gov.in / AGMARKNET",
+      "resource_id": "35985678-0d79-46b4-9ed6-6f13308a1d24",
+      "dataset_url": "https://data.gov.in/",
+      "api_url": "https://api.data.gov.in/resource/35985678-0d79-46b4-9ed6-6f13308a1d24",
+      "format": ["JSON"],
+      "api_available": true,
+      "authentication": "api_key",
+      "geographic_coverage": {
+        "country": "India",
+        "state": ["Uttar Pradesh"],
+        "district_level": true
+      },
+      "update_frequency": "daily (reported; live cadence not independently confirmed in this task)",
+      "ramu_agents": ["market_intelligence"],
+      "verification_status": "VERIFIED API",
+      "limitations": [
+        "Exact fields, filters and pagination require keyed live metadata/response validation.",
+        "No API key is configured locally."
+      ]
+    },
+    {
+      "id": "data_gov_mandi_candidate_9ef84268",
+      "name": "AGMARKNET daily market arrival/prices candidate",
+      "provider": "data.gov.in / AGMARKNET",
+      "resource_id": "9ef84268-d588-465a-a308-a864a43d0060",
+      "dataset_url": "https://data.gov.in/",
+      "api_url": "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0060",
+      "format": ["JSON"],
+      "api_available": true,
+      "authentication": "api_key",
+      "geographic_coverage": {
+        "country": "India",
+        "state": "unknown",
+        "district_level": "unknown"
+      },
+      "update_frequency": "unknown",
+      "ramu_agents": ["market_intelligence"],
+      "verification_status": "CANDIDATE",
+      "limitations": [
+        "Not the supplied verified 359 resource.",
+        "No keyed live validation was performed in this task."
+      ]
+    },
+    {
+      "id": "imd_agromet_advisories",
+      "name": "IMD official weather and agromet advisories",
+      "provider": "India Meteorological Department",
+      "resource_id": null,
+      "dataset_url": "https://mausam.imd.gov.in/",
+      "api_url": null,
+      "format": ["HTML", "PDF", "unknown"],
+      "api_available": false,
+      "authentication": "unknown",
+      "geographic_coverage": {
+        "country": "India",
+        "state": ["Uttar Pradesh"],
+        "district_level": "unknown"
+      },
+      "update_frequency": "unknown",
+      "ramu_agents": ["weather_water", "crop_planning"],
+      "verification_status": "CANDIDATE",
+      "limitations": [
+        "Usable RAMU district API and exact update cadence are unverified."
+      ]
+    },
+    {
+      "id": "india_wris_groundwater_reservoir",
+      "name": "India-WRIS groundwater and reservoir information",
+      "provider": "India-WRIS / participating government agencies",
+      "resource_id": null,
+      "dataset_url": "https://indiawris.gov.in/",
+      "api_url": null,
+      "format": ["Web", "CSV", "unknown"],
+      "api_available": "unknown",
+      "authentication": "unknown",
+      "geographic_coverage": {
+        "country": "India",
+        "state": "unknown",
+        "district_level": "unknown"
+      },
+      "update_frequency": "unknown",
+      "ramu_agents": ["weather_water", "sustainable_farming"],
+      "verification_status": "CANDIDATE",
+      "limitations": [
+        "No exact dataset/resource and usable API were verified."
+      ]
+    },
+    {
+      "id": "soil_health_card_portal",
+      "name": "Soil Health Card portal",
+      "provider": "Government of India / Department of Agriculture and Farmers Welfare",
+      "resource_id": null,
+      "dataset_url": "https://soilhealth.dac.gov.in/",
+      "api_url": null,
+      "format": ["Web", "PDF", "CSV"],
+      "api_available": "unknown",
+      "authentication": "unknown",
+      "geographic_coverage": {
+        "country": "India",
+        "state": ["Uttar Pradesh"],
+        "district_level": "unknown"
+      },
+      "update_frequency": "unknown",
+      "ramu_agents": ["sustainable_farming", "crop_planning"],
+      "verification_status": "CANDIDATE",
+      "limitations": [
+        "Portal/download access and reusable district datasets require verification.",
+        "Farmer-level privacy constraints must be assessed."
+      ]
+    },
+    {
+      "id": "icar_advisories_publications",
+      "name": "ICAR research and advisory publications",
+      "provider": "Indian Council of Agricultural Research",
+      "resource_id": null,
+      "dataset_url": "https://icar.gov.in/",
+      "api_url": null,
+      "format": ["HTML", "PDF"],
+      "api_available": false,
+      "authentication": "none",
+      "geographic_coverage": {
+        "country": "India",
+        "state": "unknown",
+        "district_level": "unknown"
+      },
+      "update_frequency": "publication-dependent",
+      "ramu_agents": ["crop_planning", "crop_health", "sustainable_farming"],
+      "verification_status": "DOWNLOAD ONLY",
+      "limitations": [
+        "Publications are not necessarily district-specific.",
+        "No unified API established."
+      ]
+    },
+    {
+      "id": "kvk_advisories",
+      "name": "KVK advisories and local research information",
+      "provider": "ICAR KVK network",
+      "resource_id": null,
+      "dataset_url": "https://kvk.icar.gov.in/",
+      "api_url": null,
+      "format": ["HTML", "PDF"],
+      "api_available": "unknown",
+      "authentication": "unknown",
+      "geographic_coverage": {
+        "country": "India",
+        "state": ["Uttar Pradesh"],
+        "district_level": true
+      },
+      "update_frequency": "unknown",
+      "ramu_agents": ["crop_planning", "crop_health", "sustainable_farming"],
+      "verification_status": "DOWNLOAD ONLY",
+      "limitations": [
+        "Coverage and machine access vary by KVK."
+      ]
+    },
+    {
+      "id": "up_agriculture_department",
+      "name": "Uttar Pradesh agriculture department information",
+      "provider": "Government of Uttar Pradesh Agriculture Department",
+      "resource_id": null,
+      "dataset_url": "https://agriculture.up.gov.in/",
+      "api_url": null,
+      "format": ["HTML", "PDF", "unknown"],
+      "api_available": "unknown",
+      "authentication": "unknown",
+      "geographic_coverage": {
+        "country": "India",
+        "state": ["Uttar Pradesh"],
+        "district_level": "unknown"
+      },
+      "update_frequency": "unknown",
+      "ramu_agents": ["crop_planning", "crop_health", "sustainable_farming"],
+      "verification_status": "CANDIDATE",
+      "limitations": [
+        "No exact machine-readable dataset or API verified."
+      ]
+    }
+  ]
+}

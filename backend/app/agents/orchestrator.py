@@ -1,0 +1,166 @@
+from typing import Dict, Any, Optional
+import logging
+import time
+from app.agents.base import Agent
+from app.agents.crop_planning import CropPlanningAgent
+from app.agents.crop_health import CropHealthAgent
+from app.agents.weather_water import WeatherWaterAgent
+from app.agents.sustainable_farming import SustainableFarmingAgent
+from app.agents.market_intelligence import MarketIntelligenceAgent
+from app.services.ai_provider import ProviderError
+from app.services.data_hub import DataIntegrationHub
+from app.core.request_context import get_request_id
+
+logger = logging.getLogger(__name__)
+
+class RAMUOrchestrator:
+    def __init__(self, provider, retriever):
+        self.provider = provider
+        self.data_hub = DataIntegrationHub(retriever)
+        self.agents = {
+            "crop_planning": CropPlanningAgent(provider, retriever),
+            "crop_health": CropHealthAgent(provider, retriever),
+            "market_intelligence": MarketIntelligenceAgent(provider, retriever, data_hub=self.data_hub),
+            "weather_water": WeatherWaterAgent(provider, retriever, data_hub=self.data_hub),
+            "sustainable_farming": SustainableFarmingAgent(provider, retriever),
+        }
+
+    async def route_and_get_response(
+        self,
+        message: str,
+        context: str = "",
+        farmer_info: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if farmer_info:
+            profile = ", ".join(
+                f"{key}: {value}"
+                for key, value in farmer_info.items()
+                if value not in (None, "")
+            )
+            if profile:
+                context = f"{context}\nकिसान विवरण: {profile}".strip()
+        # Simple intent classification prompt
+        prompt = f"""
+        किसान का सवाल: {message}
+
+        इस सवाल को निम्नलिखित में से एक श्रेणी में वर्गीकृत करें:
+        - crop_planning
+        - crop_health
+        - market_intelligence
+        - weather_water
+        - sustainable_farming
+
+        उत्तर केवल श्रेणी का नाम दें।
+        """
+
+        heuristic_domains = self._heuristic_domains(message)
+        try:
+            classification = await self.provider.generate_response([{"role": "user", "content": prompt}])
+            classification = self._parse_classification(classification)
+        except (ProviderError, RuntimeError):
+            classification = ""
+
+        if len(heuristic_domains) > 1:
+            domains = heuristic_domains
+        elif classification in self.agents:
+            domains = [classification]
+        elif heuristic_domains:
+            domains = heuristic_domains
+        else:
+            domains = ["crop_planning"]
+
+        if len(domains) == 1:
+            result = await self._execute_agent(domains[0], message, context)
+            if result.get("status") == "agent_error":
+                return result
+            return result
+
+        answers = []
+        sources = []
+        seen = set()
+        for domain in domains:
+            result = await self._execute_agent(domain, message, context)
+            text = str(result.get("response", "")).strip()
+            if text and text not in seen:
+                answers.append(f"[{domain}] {text}")
+                seen.add(text)
+            for source in result.get("sources", []) or []:
+                if source not in sources:
+                    sources.append(source)
+        return {
+            "domain": "multi_domain",
+            "domains": domains,
+            "status": "ok",
+            "response": "\n\n".join(answers),
+            "sources": sources,
+            "data": {},
+        }
+
+    async def _execute_agent(self, domain: str, message: str, context: str) -> Dict[str, Any]:
+        started = time.monotonic()
+        try:
+            result = await self.agents[domain].get_response(message, context)
+            duration_ms = round((time.monotonic() - started) * 1000, 2)
+            logger.info(
+                "agent_execution",
+                extra={
+                    "agent": domain,
+                    "outcome": "success",
+                    "failure_category": "",
+                    "request_id": get_request_id(),
+                    "duration_ms": duration_ms,
+                },
+            )
+            return result
+        except Exception as exc:
+            duration_ms = round((time.monotonic() - started) * 1000, 2)
+            category = type(exc).__name__ or "unknown"
+            logger.warning(
+                "agent_execution",
+                extra={
+                    "agent": domain,
+                    "outcome": "failure",
+                    "failure_category": category,
+                    "request_id": get_request_id(),
+                    "duration_ms": duration_ms,
+                },
+            )
+            return {
+                "domain": domain,
+                "status": "agent_error",
+                "response": "इस विषय की सहायता अभी पूरी नहीं हो सकी। कृपया फिर प्रयास करें।",
+                "sources": [],
+                "data": {},
+            }
+
+    def _heuristic_domains(self, message: str):
+        text = message.lower()
+        domains = []
+        if any(word in text for word in ("बीमारी", "रोग", "कीट", "pest", "disease", "पीले पत्त")):
+            domains.append("crop_health")
+        if any(word in text for word in ("भाव", "मंडी", "price", "market")):
+            domains.append("market_intelligence")
+        if any(word in text for word in ("मौसम", "बारिश", "वर्षा", "weather", "rain")):
+            domains.append("weather_water")
+        if any(word in text for word in ("मिट्टी", "मृदा", "जैविक", "फसल चक्र", "soil", "organic", "rotation")):
+            domains.append("sustainable_farming")
+        if any(word in text for word in ("बुवाई", "बो", "किस्म", "फसल योजना", "crop planning", "sowing")):
+            domains.append("crop_planning")
+        if "सिंचाई" in text or "irrigation" in text:
+            if "weather_water" not in domains:
+                domains.append("weather_water")
+        return domains
+
+    @staticmethod
+    def _parse_classification(value: str) -> str:
+        text = str(value).strip().lower()
+        for domain in (
+            "crop_planning",
+            "crop_health",
+            "market_intelligence",
+            "weather_water",
+            "sustainable_farming",
+        ):
+            if domain in text:
+                return domain
+        return ""
