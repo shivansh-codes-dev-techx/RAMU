@@ -1,6 +1,7 @@
 from typing import Dict, Any, Optional
 import logging
 import time
+import re
 from app.agents.base import Agent
 from app.agents.crop_planning import CropPlanningAgent
 from app.agents.crop_health import CropHealthAgent
@@ -71,7 +72,10 @@ class RAMUOrchestrator:
                     "orchestrator_classification_fallback",
                     extra={"failure_category": type(exc).__name__, "request_id": get_request_id()},
                 )
-            domains = [classification] if classification in self.agents else ["crop_planning"]
+            domains = [classification] if classification in self.agents else []
+
+        if not domains:
+            return {"domain": "clarification", "status": "ok", "response": "आपका सवाल स्पष्ट नहीं हो पाया। कृपया फसल, रोग, मौसम, मंडी भाव या खेती की विधि के बारे में थोड़ा और बताएं।", "sources": [], "data": {}}
 
         if len(domains) == 1:
             result = await self._execute_agent(domains[0], message, context)
@@ -86,7 +90,7 @@ class RAMUOrchestrator:
             result = await self._execute_agent(domain, message, context)
             text = str(result.get("response", "")).strip()
             if text and text not in seen:
-                answers.append(f"[{domain}] {text}")
+                answers.append(text)
                 seen.add(text)
             for source in result.get("sources", []) or []:
                 if source not in sources:
@@ -138,13 +142,15 @@ class RAMUOrchestrator:
             }
 
     def _heuristic_domains(self, message: str):
-        text = message.lower()
+        text = message.lower().strip()
+        def has(*terms):
+            return any(re.search(rf"(?<![a-z]){re.escape(term)}(?![a-z])", text) if term.isascii() else term in text for term in terms)
         domains = []
-        if any(word in text for word in ("बीमारी", "रोग", "कीट", "pest", "disease", "पीले पत्त")):
+        if has("बीमारी", "रोग", "कीट", "pest", "disease", "yellow leaves", "leaf spots", "rust", "धब्बे", "पाउडर", "सूखना") or any(x in text for x in ("पत्तियां पीली", "पत्तियाँ पीली", "पत्ते पीले", "पीली पत्त")):
             domains.append("crop_health")
-        if any(word in text for word in ("भाव", "मंडी", "price", "market")):
+        if any(x in text for x in ("भाव", "मंडी")) or has("price", "market"):
             domains.append("market_intelligence")
-        if any(word in text for word in ("मौसम", "बारिश", "वर्षा", "weather", "rain")):
+        if any(x in text for x in ("मौसम", "बारिश", "वर्षा")) or has("weather", "rain"):
             domains.append("weather_water")
         if any(word in text for word in (
             "मिट्टी", "मृदा", "जैविक", "फसल चक्र", "soil", "organic", "rotation",
@@ -153,13 +159,15 @@ class RAMUOrchestrator:
         )):
             domains.append("sustainable_farming")
         if any(word in text for word in (
-            "बुवाई", "बो", "किस्म", "फसल योजना", "crop planning", "sowing",
+            "बुवाई", "बोना", "बोएं", "किस्म", "फसल योजना", "crop planning", "sowing",
             "नर्सरी", "रोपाई", "nursery", "transplant",
         )):
             domains.append("crop_planning")
         if "सिंचाई" in text or "irrigation" in text:
             if "weather_water" not in domains:
                 domains.append("weather_water")
+        if "crop_health" in domains:
+            domains = ["crop_health"] + [d for d in domains if d != "crop_health"]
         return domains
 
     @staticmethod

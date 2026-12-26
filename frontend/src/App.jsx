@@ -440,6 +440,8 @@ function App() {
     setShowDistrictBar(false)
 
     try {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 45000)
       const response = await fetch(`${API_BASE}/api/v1/chat`, {
         method: 'POST',
         headers: {
@@ -447,8 +449,13 @@ function App() {
           'X-Session-Token': sessionToken,
         },
         body: JSON.stringify({ message: textToSend, session_id: sessionId }),
+        signal: controller.signal,
       })
-      const data = await response.json()
+      clearTimeout(timeout)
+      const raw = await response.text()
+      let data = {}
+      try { data = raw ? JSON.parse(raw) : {} } catch { data = { detail: 'सर्वर से मान्य उत्तर नहीं मिला।' } }
+      if (!response.ok) throw new Error(data.detail || data.response || 'सर्वर ने अनुरोध स्वीकार नहीं किया।')
 
       if (data.session_id && !sessionId) {
         setSessionId(data.session_id)
@@ -470,8 +477,10 @@ function App() {
         setCameraSuggested(true)
       }
       if (voiceModeRef.current || voiceAutoPlay) speakText(replyText)
-    } catch {
-      const errText = 'क्षमा करें, तकनीकी समस्या के कारण उत्तर नहीं मिल सका।'
+    } catch (error) {
+      const errText = error?.name === 'AbortError'
+        ? 'उत्तर आने में अधिक समय लग रहा है। कृपया फिर कोशिश करें।'
+        : (error?.message || 'क्षमा करें, तकनीकी समस्या के कारण उत्तर नहीं मिल सका।')
       setMessages(prev => [...prev, { sender: 'ramu', text: errText }])
       if (voiceModeRef.current) speakText(errText)
     } finally {

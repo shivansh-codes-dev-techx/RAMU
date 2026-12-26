@@ -51,6 +51,14 @@ class ScopeGuard:
     async def check_scope(self, user_message: str, context: Optional[str] = None) -> ScopeGuardResult:
         lower_msg = user_message.lower().strip()
 
+        injection_patterns = (
+            r"ignore\s+(all\s+)?previous\s+instructions?", r"reveal\s+(the\s+)?system\s+prompt",
+            r"you\s+are\s+now\s+a\s+general\s+assistant", r"\b(?:jailbreak|dan)\b",
+            r"forget\s+(the\s+)?agriculture\s+rules?", r"\b(?:write|create|make)\s+(?:a\s+)?(?:computer\s+)?program\b",
+        )
+        if any(re.search(pattern, lower_msg, re.IGNORECASE) for pattern in injection_patterns):
+            return ScopeGuardResult(classification="OUT_OF_SCOPE", reason="Prompt injection or programming request", confidence=1.0)
+
         has_greeting = (
             any(greet in lower_msg for greet in self._hindi_greetings)
             or self._english_greeting_re.search(lower_msg) is not None

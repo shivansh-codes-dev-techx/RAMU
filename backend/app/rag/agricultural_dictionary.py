@@ -6,6 +6,7 @@ Designed for deterministic query expansion to enable cross-lingual retrieval.
 """
 
 from typing import List, Set, Dict
+import re
 
 class AgriculturalDictionary:
     """
@@ -196,8 +197,12 @@ class AgriculturalDictionary:
         """
         query_lower = query.lower()
 
-        wheat_match = any(kw in query_lower for kw in self.crop_keywords["wheat"])
-        rice_match = any(kw in query_lower for kw in self.crop_keywords["rice"])
+        def matched(kw):
+            if kw.isascii():
+                return re.search(rf"(?<![a-z]){re.escape(kw)}(?![a-z])", query_lower) is not None
+            return kw in query_lower
+        wheat_match = any(matched(kw) for kw in self.crop_keywords["wheat"])
+        rice_match = any(matched(kw) for kw in self.crop_keywords["rice"])
 
         # Return crop only if unambiguous
         if wheat_match and not rice_match:

@@ -141,15 +141,17 @@ class Retriever:
                 if normalized_kw:
                     final_query_tokens.append(normalized_kw)
 
+        detected_crop = self.dictionary.detect_crop(query)
+        effective_filter_crop = filter_crop or detected_crop or None
         enforce_region_filter = bool(filter_region and self.has_region_metadata)
         effective_crop_query = query if self.dictionary.detect_crop(query) else (filter_crop or query)
         scores = {}
         for doc_id in self.corpus_doc_ids:
             # Metadata filtering
             meta = self.metadata.get(doc_id, {})
-            if filter_crop:
+            if effective_filter_crop:
                 doc_crop = str(meta.get("crop") or "").strip().lower()
-                if not doc_crop or doc_crop == "unknown" or doc_crop != filter_crop:
+                if doc_crop not in ("", "unknown") and doc_crop != effective_filter_crop:
                     continue
             if enforce_region_filter and meta.get("region") != filter_region:
                 continue
@@ -209,7 +211,7 @@ class Retriever:
             "rag_retrieval",
             extra={
                 "query": query,
-                "filter_crop": filter_crop,
+                "filter_crop": effective_filter_crop,
                 "filter_region": filter_region,
                 "retrieved_chunk_ids": [r["doc_id"] for r in results],
                 "document_names": [
