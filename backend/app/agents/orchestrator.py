@@ -9,6 +9,7 @@ from app.agents.sustainable_farming import SustainableFarmingAgent
 from app.agents.market_intelligence import MarketIntelligenceAgent
 from app.services.ai_provider import ProviderError
 from app.services.data_hub import DataIntegrationHub
+from app.core.config import get_settings
 from app.core.request_context import get_request_id
 
 logger = logging.getLogger(__name__)
@@ -54,20 +55,23 @@ class RAMUOrchestrator:
         """
 
         heuristic_domains = self._heuristic_domains(message)
-        try:
-            classification = await self.provider.generate_response([{"role": "user", "content": prompt}])
-            classification = self._parse_classification(classification)
-        except (ProviderError, RuntimeError):
-            classification = ""
-
-        if len(heuristic_domains) > 1:
-            domains = heuristic_domains
-        elif classification in self.agents:
-            domains = [classification]
-        elif heuristic_domains:
+        if heuristic_domains:
             domains = heuristic_domains
         else:
-            domains = ["crop_planning"]
+            classification = ""
+            try:
+                classification_messages = [{"role": "user", "content": prompt}]
+                raw_classification = await self.provider.generate_response(
+                    classification_messages,
+                    max_tokens=get_settings().AI_CLASSIFICATION_MAX_TOKENS,
+                )
+                classification = self._parse_classification(raw_classification)
+            except (ProviderError, RuntimeError) as exc:
+                logger.warning(
+                    "orchestrator_classification_fallback",
+                    extra={"failure_category": type(exc).__name__, "request_id": get_request_id()},
+                )
+            domains = [classification] if classification in self.agents else ["crop_planning"]
 
         if len(domains) == 1:
             result = await self._execute_agent(domains[0], message, context)
@@ -142,9 +146,16 @@ class RAMUOrchestrator:
             domains.append("market_intelligence")
         if any(word in text for word in ("मौसम", "बारिश", "वर्षा", "weather", "rain")):
             domains.append("weather_water")
-        if any(word in text for word in ("मिट्टी", "मृदा", "जैविक", "फसल चक्र", "soil", "organic", "rotation")):
+        if any(word in text for word in (
+            "मिट्टी", "मृदा", "जैविक", "फसल चक्र", "soil", "organic", "rotation",
+            "पराली", "अवशेष", "कम्पोस्ट", "मल्चिंग", "टिकाऊ", "stubble", "residue",
+            "पानी बचा", "जल संरक्षण", "जल-संरक्षण", "water conservation", "ड्रिप",
+        )):
             domains.append("sustainable_farming")
-        if any(word in text for word in ("बुवाई", "बो", "किस्म", "फसल योजना", "crop planning", "sowing")):
+        if any(word in text for word in (
+            "बुवाई", "बो", "किस्म", "फसल योजना", "crop planning", "sowing",
+            "नर्सरी", "रोपाई", "nursery", "transplant",
+        )):
             domains.append("crop_planning")
         if "सिंचाई" in text or "irrigation" in text:
             if "weather_water" not in domains:

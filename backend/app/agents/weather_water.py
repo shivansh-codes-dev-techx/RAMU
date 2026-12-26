@@ -1,5 +1,9 @@
+import re
+from datetime import datetime
 from typing import Dict, Any
 from app.agents.base import Agent
+from app.services.district_names import find_district_in_text
+from app.services.gov_context import RAIN_SOURCE, rainfall_history_text
 from app.services.weather_provider import WeatherProvider
 
 class WeatherWaterAgent(Agent):
@@ -64,9 +68,32 @@ class WeatherWaterAgent(Agent):
                 f"- {item['metadata']['text'].strip()}"
                 for item in valid_evidence
             )
-            response_text += f"\n\nउपलब्ध स्रोत-सहायता:\n{evidence_text}"
+            summary = await self.generate_safely([
+                {"role": "system", "content": (
+                    "आप RAMU के मौसम और सिंचाई सहायक हैं। नीचे दिए मौसम और प्रमाण के आधार पर "
+                    "सरल हिंदी (देवनागरी) में 3-4 वाक्यों में सिंचाई/पानी की सलाह दें। "
+                    "प्रमाण में जो नहीं है वह न जोड़ें, कोई मात्रा या तारीख न गढ़ें। "
+                    "सलाह केवल उसी फसल की दें जिसका ज़िक्र किसान ने किया हो; फसल न बताई हो तो सामान्य सलाह दें और फसल पूछें, "
+                    "बाग़ान/फल की सलाह तभी दें जब किसान ने पूछा हो। "
+                    "जानकारी अधूरी हो तो साफ़ बताएं और KVK से पूछने को कहें।\n\n"
+                    f"{response_text}\n\nप्रमाण:\n{evidence_text}"
+                )},
+                {"role": "user", "content": message},
+            ])
+            if summary and self.is_mostly_hindi(summary):
+                response_text += f"\n\nसिंचाई सलाह:\n{summary}"
+            else:
+                response_text += f"\n\nउपलब्ध स्रोत-सहायता:\n{evidence_text}"
 
         sources = [item["metadata"] for item in valid_evidence]
+        if re.search(r"बारिश|वर्षा|बरसात|सिंचाई|पानी|rain|irrigation", message, re.I):
+            this_month = datetime.now().month
+            history = rainfall_history_text(
+                find_district_in_text(location), [this_month, this_month % 12 + 1]
+            )
+            if history:
+                response_text += f"\n\n{history}"
+                sources.append(RAIN_SOURCE)
         return self.structured_response(
             "weather_water",
             response_text,

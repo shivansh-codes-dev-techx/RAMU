@@ -35,3 +35,32 @@ desktop.ini
 
 # Backups
 agricultural_data/index_backup/
+
+# Database backups
+*.sqlite3.bak*
+
+# RAMU source documents (keep original PDFs local)
+agricultural_data/raw/
+
+# Generated backups and migration artifacts
+agricultural_data/index/*.bak
+agricultural_data/index/metadata_migrated.json
+
+# Temporary diagnostic datasets
+backend/test_base/
+backend/test_base_western_up/
+backend/test_index/
+
+# Temporary diagnostic outputs
+backend/debug_output.txt
+debug_output.txt
+audit_report.txt
+before_after_comparison.txt
+corpus_diagnostics_test_results.txt
+dataflow_report.txt
+index_analysis_report.txt
+index_consistency_report.txt
+normalizer_diagnostic_report.txt
+page_inspection.txt
+query_expansion_test_results.txt
+scoring_analysis_report.txt

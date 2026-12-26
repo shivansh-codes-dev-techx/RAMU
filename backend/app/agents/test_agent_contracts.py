@@ -13,7 +13,7 @@ class Provider:
     def __init__(self, response="crop_planning"):
         self.response = response
 
-    async def generate_response(self, messages):
+    async def generate_response(self, messages, **kwargs):
         return self.response
 
 

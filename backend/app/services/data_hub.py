@@ -95,6 +95,7 @@ class DataIntegrationHub:
             "updated_at": self._newest_record_timestamp(records),
             "freshness": "available" if records else "unknown",
             "data": records,
+            "history": list(getattr(self.market, "last_history", []) or []) if records else [],
         }
         if records:
             self._store(key, result)

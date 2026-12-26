@@ -19,5 +19,6 @@ def get_ai_provider() -> AIProvider:
     return OpenAICompatibleProvider(
         base_url=settings.AI_API_BASE_URL,
         api_key=settings.AI_API_KEY,
-        model_name=settings.AI_MODEL_NAME
+        model_name=settings.AI_MODEL_NAME,
+        timeout=settings.AI_REQUEST_TIMEOUT_SECONDS,
     )

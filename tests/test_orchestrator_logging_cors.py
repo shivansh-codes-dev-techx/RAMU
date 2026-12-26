@@ -13,7 +13,7 @@ from app.main import app
 
 
 class Provider:
-    async def generate_response(self, messages):
+    async def generate_response(self, messages, **kwargs):
         return "crop_planning"
 
 

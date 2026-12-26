@@ -1,0 +1,64 @@
+# Render Blueprint for the RAMU capstone prototype (free tier).
+# Database is NOT created here: use a free Neon Postgres project and paste its URL into DATABASE_URL
+# in the Render dashboard (Render's own free Postgres expires after 30 days; free web disks are ephemeral).
+# Replace the two service names/URLs below if Render gives you different ones.
+services:
+  - type: web
+    name: ramu-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: production
+      - key: RATE_LIMIT_CHAT_PER_MINUTE
+        value: "20"
+      - key: RATE_LIMIT_SESSIONS_PER_MINUTE
+        value: "10"
+      - key: AI_PROVIDER
+        value: openai-compatible
+      - key: AI_MODEL_NAME
+        value: auto/gemini
+      - key: AI_CLASSIFICATION_MAX_TOKENS
+        value: "120"
+      - key: AI_RESPONSE_MAX_TOKENS
+        value: "700"
+      - key: AI_REQUEST_TIMEOUT_SECONDS
+        value: "45"
+      - key: DATA_GOV_BASE_URL
+        value: https://api.data.gov.in
+      - key: DATA_GOV_MANDI_RESOURCE_ID
+        value: 35985678-0d79-46b4-9ed6-6f13308a1d24
+      - key: DATA_GOV_CROP_PRODUCTION_RESOURCE_ID
+        value: 35be999b-0208-4354-b557-f6ca9a5355de
+      - key: DATA_GOV_DISTRICT_RAINFALL_RESOURCE_ID
+        value: 6c05cd1b-ed59-40c2-bc31-e314f39c6971
+      # --- set these in the Render dashboard (sync: false = never stored in this file) ---
+      - key: DATABASE_URL        # Neon connection string
+        sync: false
+      - key: AI_API_BASE_URL     # public OpenAI-compatible endpoint, e.g. https://<your-host>/v1
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: DATA_GOV_API_KEY
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS  # exact frontend origin, e.g. https://ramu-web.onrender.com
+        sync: false
+
+  - type: web
+    name: ramu-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci --include=dev && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL   # public URL of ramu-api, e.g. https://ramu-api.onrender.com
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

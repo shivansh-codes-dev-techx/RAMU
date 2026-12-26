@@ -23,6 +23,9 @@ class ProviderAuthenticationError(ProviderError):
 class ProviderHTTPError(ProviderError):
     pass
 
+class ProviderRateLimitError(ProviderHTTPError):
+    pass
+
 class ProviderTimeoutError(ProviderError):
     pass
 
@@ -117,11 +120,11 @@ class OllamaProvider(AIProvider):
         return content.strip()
 
 class OpenAICompatibleProvider(AIProvider):
-    def __init__(self, base_url: str, api_key: str, model_name: str):
+    def __init__(self, base_url: str, api_key: str, model_name: str, timeout: float = 45.0):
         self.base_url = base_url.rstrip('/')
         self.api_key = api_key
         self.model_name = model_name
-        self.client = httpx.AsyncClient(timeout=30.0)
+        self.client = httpx.AsyncClient(timeout=timeout)
 
     async def generate_response(self, messages: List[ChatMessage], temperature: float = 0.7, max_tokens: Optional[int] = None) -> str:
         if not self.base_url or not self.model_name:
@@ -154,6 +157,8 @@ class OpenAICompatibleProvider(AIProvider):
             logger.warning("provider_request_failed", extra={"category": "http", "provider": "openai-compatible", "status": status})
             if status in (401, 403):
                 raise ProviderAuthenticationError("OpenAI-compatible authentication failed.") from exc
+            if status == 429:
+                raise ProviderRateLimitError("OpenAI-compatible rate limit exceeded.") from exc
             raise ProviderHTTPError("OpenAI-compatible provider returned an HTTP error.") from exc
         except httpx.HTTPError as exc:
             logger.warning("provider_request_failed", extra={"category": "network", "provider": "openai-compatible"})

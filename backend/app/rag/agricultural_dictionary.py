@@ -73,6 +73,16 @@ class AgriculturalDictionary:
             "खाद": ["fertilizer"],
             "उर्वरक": ["fertilizer"],
             "पोषक": ["nutrient"],
+            "मिट्टी": ["soil"],
+            "मृदा": ["soil"],
+            "सेहत": ["health"],
+            "स्वास्थ्य": ["health"],
+            "सुधारें": ["improve"],
+            "सुधार": ["improve"],
+            "जैविक": ["organic"],
+            "पराली": ["stubble", "residue"],
+            "अवशेष": ["residue"],
+            "कम्पोस्ट": ["compost"],
 
             # Yield and production
             "उपज": ["yield"],
@@ -163,7 +173,7 @@ class AgriculturalDictionary:
 
         # Phase 2: Single-term expansion (skip tokens already covered by phrases)
         for token in original_tokens:
-            token_lower = token.lower()
+            token_lower = token.lower().strip("?।,.!")
             # Skip if this token was part of a phrase match
             if token_lower in phrase_matched_tokens:
                 continue

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -9,6 +10,8 @@ from app.rag.bm25 import BM25
 from app.rag.normalizer import HindiNormalizer
 from app.rag.agricultural_dictionary import AgriculturalDictionary
 from app.rag.corpus_diagnostics import CorpusCoverageDiagnostics
+
+logger = logging.getLogger(__name__)
 
 class Retriever:
     def __init__(self, index_path: str = None):
@@ -139,12 +142,15 @@ class Retriever:
                     final_query_tokens.append(normalized_kw)
 
         enforce_region_filter = bool(filter_region and self.has_region_metadata)
+        effective_crop_query = query if self.dictionary.detect_crop(query) else (filter_crop or query)
         scores = {}
         for doc_id in self.corpus_doc_ids:
             # Metadata filtering
             meta = self.metadata.get(doc_id, {})
-            if filter_crop and meta.get("crop") != filter_crop:
-                continue
+            if filter_crop:
+                doc_crop = str(meta.get("crop") or "").strip().lower()
+                if not doc_crop or doc_crop == "unknown" or doc_crop != filter_crop:
+                    continue
             if enforce_region_filter and meta.get("region") != filter_region:
                 continue
 
@@ -159,7 +165,7 @@ class Retriever:
                 doc_title = meta.get("title", "")
 
                 # Crop relevance validation
-                if not self.dictionary.validate_crop_relevance(query, doc_text, doc_title):
+                if not self.dictionary.validate_crop_relevance(effective_crop_query, doc_text, doc_title):
                     continue
 
                 # Topic relevance validation: ensure doc contains at least one topic keyword
@@ -199,6 +205,20 @@ class Retriever:
             if len(results) >= top_k:
                 break
 
+        logger.info(
+            "rag_retrieval",
+            extra={
+                "query": query,
+                "filter_crop": filter_crop,
+                "filter_region": filter_region,
+                "retrieved_chunk_ids": [r["doc_id"] for r in results],
+                "document_names": [
+                    r["metadata"].get("filename") or r["metadata"].get("title") or r["metadata"].get("source")
+                    for r in results
+                ],
+                "crop_metadata": [r["metadata"].get("crop") for r in results],
+            },
+        )
         return results
 
     def diagnose_query(self, query: str) -> Dict:

@@ -1,5 +1,8 @@
+from datetime import date
 from typing import Dict, Any
 from app.agents.base import Agent
+from app.services.district_names import find_district_in_text
+from app.services.gov_context import CROP_SOURCE, crop_history_text
 
 class CropPlanningAgent(Agent):
     async def get_response(self, message: str, context: str = "") -> Dict[str, Any]:
@@ -58,6 +61,8 @@ class CropPlanningAgent(Agent):
         आप RAMU के फसल योजना विशेषज्ञ (Crop Planning Agent) हैं।
         किसान का सवाल हिंदी में हो तो उसका उत्तर हमेशा सरल, प्राकृतिक देवनागरी हिंदी में दें।
         केवल नीचे दिए गए प्रमाणों के आधार पर उत्तर दें।{regional_note}
+        आज की तारीख {date.today().isoformat()} है। प्रमाण में दी गई सलाह की तारीख/वर्ष आज से पुराना हो तो उसे साफ़ "पिछली (पुरानी) सलाह" कहें,
+        उसे आज की या चालू स्थिति की तरह न बताएं।
 
         प्रमाण:
         {context_str}
@@ -74,8 +79,14 @@ class CropPlanningAgent(Agent):
                 sources=[e["metadata"] for e in evidence],
                 status="provider_unavailable",
             )
+        sources = [e["metadata"] for e in evidence]
+        dkey = find_district_in_text(message) or find_district_in_text(context)
+        history = crop_history_text(dkey, filter_crop)
+        if history:
+            response = f"{response}\n\n{history}"
+            sources.append(CROP_SOURCE)
         return self.structured_response(
             "crop_planning",
             response,
-            sources=[e["metadata"] for e in evidence],
+            sources=sources,
         )

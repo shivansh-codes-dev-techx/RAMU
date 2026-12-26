@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 from app.agents.orchestrator import RAMUOrchestrator
 
 class MockProvider:
-    async def generate_response(self, messages):
+    async def generate_response(self, messages, **kwargs):
         # Very simple classification logic for testing
         msg = messages[0]["content"]
         if "बीमारी" in msg: return "crop_health"

@@ -21,7 +21,13 @@ class Settings(BaseSettings):
     AI_API_BASE_URL: str
     AI_API_KEY: str = ""
     AI_MODEL_NAME: str
+    AI_CLASSIFICATION_MAX_TOKENS: int = 120
+    AI_RESPONSE_MAX_TOKENS: int = 700
+    AI_REQUEST_TIMEOUT_SECONDS: float = 45.0
     CORS_ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Requests per minute per client IP for chat / image POSTs and for session creation. 0 disables.
+    RATE_LIMIT_CHAT_PER_MINUTE: int = 0
+    RATE_LIMIT_SESSIONS_PER_MINUTE: int = 0
 
     model_config = SettingsConfigDict(env_file=str(PROJECT_ENV_FILE), extra="ignore")
 

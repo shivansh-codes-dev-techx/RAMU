@@ -11,7 +11,7 @@ from app.services.ai_factory import get_ai_provider
 
 
 class FakeProvider:
-    async def generate_response(self, messages):
+    async def generate_response(self, messages, **kwargs):
         return "crop_planning"
 
 

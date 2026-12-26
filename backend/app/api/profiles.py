@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.models.farmer_profile import FarmerProfile
+from app.models.chat_turn import ChatTurn
 from app.services.session_auth import require_session, session_token_header
 
 
@@ -123,5 +124,9 @@ def delete_profile(
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
     db.delete(profile)
+    db.query(ChatTurn).filter(ChatTurn.session_id == session_id).delete()
     db.commit()
+    from app.api.chat import chat_history
+
+    chat_history.pop(session_id, None)
     return None

@@ -1,5 +1,9 @@
+import re
+from datetime import datetime
 from typing import Dict, Any, List, Optional
 from app.agents.base import Agent
+from app.services.district_names import find_district_in_text
+from app.services.gov_context import RAIN_SOURCE, rainfall_history_text
 
 class SustainableFarmingAgent(Agent):
     async def get_response(self, message: str, context: str = "") -> Dict[str, Any]:
@@ -63,7 +67,15 @@ class SustainableFarmingAgent(Agent):
                 sources=[e["metadata"] for e in evidence],
                 status="provider_unavailable",
             )
-        return self.structured_response("sustainable_farming", response, sources=[e["metadata"] for e in evidence])
+        sources = [e["metadata"] for e in evidence]
+        if re.search(r"पानी|जल|सिंचाई|बारिश|वर्षा|water|irrigation", message, re.I):
+            this_month = datetime.now().month
+            dkey = find_district_in_text(message) or find_district_in_text(context)
+            history = rainfall_history_text(dkey, [this_month, this_month % 12 + 1])
+            if history:
+                response = f"{response}\n\n{history}"
+                sources.append(RAIN_SOURCE)
+        return self.structured_response("sustainable_farming", response, sources=sources)
 
     def _extract_crop(self, message: str) -> Optional[str]:
         if "गेहूँ" in message or "wheat" in message.lower(): return "wheat"

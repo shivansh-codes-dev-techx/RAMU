@@ -10,13 +10,17 @@ async def test_crop_health_agent():
 
     # Mock RAG evidence
     retriever.search.return_value = [{
-        "metadata": {"text": "पीले पत्ते रतुआ रोग के लक्षण हो सकते हैं।", "title": "Wheat Manual"}
+        "metadata": {
+            "crop": "wheat",
+            "text": "गेहूँ में पीले धब्बे रतुआ रोग के लक्षण हो सकते हैं।",
+            "title": "Wheat Manual",
+        }
     }]
 
     # Mock LLM response
-    provider.generate_response.return_value = "आपके गेहूँ में पीले पत्ते रतुआ रोग का संकेत हो सकते हैं। कृपया भौतिक निरीक्षण के लिए KVK से संपर्क करें।"
+    provider.generate_response.return_value = "आपके गेहूँ में पीले धब्बे रतुआ रोग का संभावित संकेत हो सकते हैं। कृपया भौतिक निरीक्षण के लिए KVK से संपर्क करें।"
 
-    response = await agent.get_response("गेहूँ में पत्ते पीले हो रहे हैं", context="")
+    response = await agent.get_response("गेहूँ में पत्तियों पर पीले धब्बे हो रहे हैं", context="")
     print(f"Agent Response: {response['response']}")
     assert "रतुआ" in response['response']
 

@@ -12,15 +12,19 @@ from app.services.ai_provider import (
     ProviderConfigurationError,
     ProviderAuthenticationError,
     ProviderHTTPError,
+    ProviderRateLimitError,
 )
 from app.services.scope_guard import ScopeGuard
+from app.services.district_names import find_district_in_text
 from app.agents.orchestrator import RAMUOrchestrator
 from app.rag.retriever import Retriever
 from app.database.session import get_db
 from app.models.farmer_profile import FarmerProfile
+from app.models.chat_turn import ChatTurn
 from app.services.session_auth import create_session, require_session
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from fastapi import File, Form, Header, UploadFile
+from fastapi import File, Form, Header, Query, UploadFile
 from PIL import Image, UnidentifiedImageError
 import base64
 import io
@@ -32,9 +36,76 @@ import uuid
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# Store conversation history (last 6 messages)
+# Conversation context (last 6 entries): in-memory cache, persisted to SQLite so it survives restarts
 chat_history = {}
 pending_profile_updates = {}
+
+
+def _history_for(db, session_id):
+    if session_id not in chat_history:
+        entries = []
+        try:
+            turns = (
+                db.query(ChatTurn)
+                .filter(ChatTurn.session_id == session_id)
+                .order_by(ChatTurn.id.desc())
+                .limit(6)
+                .all()
+            )
+            entries = [turn.entry for turn in reversed(turns)]
+        except SQLAlchemyError:
+            logger.warning("chat_history_load_failed", exc_info=True)
+        chat_history[session_id] = deque(entries, maxlen=6)
+    return chat_history[session_id]
+
+
+def _remember(db, session_id, *entries):
+    for entry in entries:
+        chat_history[session_id].append(entry)
+        db.add(ChatTurn(session_id=session_id, entry=entry))
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        logger.warning("chat_history_persist_failed", exc_info=True)
+
+
+def _split_turn(entry):
+    """A stored entry is "User: q", "RAMU: a" or "User: q\nRAMU: a" -> [(role, text), ...]."""
+    if entry.startswith("User: "):
+        body = entry[len("User: "):]
+        marker = body.find("\nRAMU: ")
+        if marker >= 0:
+            return [("user", body[:marker]), ("assistant", body[marker + len("\nRAMU: "):])]
+        return [("user", body)]
+    if entry.startswith("RAMU: "):
+        return [("assistant", entry[len("RAMU: "):])]
+    return []
+
+
+@router.get("/history/{session_id}")
+def chat_history_endpoint(
+    session_id: str,
+    limit: int = Query(default=200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    x_session_token: str = Header(default=None, alias="X-Session-Token"),
+):
+    """Stored conversation of the caller's own session, oldest first (same credential check as chat)."""
+    require_session(db, session_id, x_session_token)
+    turns = (
+        db.query(ChatTurn)
+        .filter(ChatTurn.session_id == session_id)
+        .order_by(ChatTurn.id.desc())
+        .limit(limit)
+        .all()
+    )
+    messages = []
+    for turn in reversed(turns):
+        created = turn.created_at.isoformat() + ("" if turn.created_at.tzinfo else "Z") if turn.created_at else None
+        for index, (role, text) in enumerate(_split_turn(turn.entry)):
+            if text.strip():
+                messages.append({"id": f"{turn.id}-{index}", "role": role, "text": text, "created_at": created})
+    return {"session_id": session_id, "messages": messages[-limit:]}
 
 
 def _provider_error_message(exc):
@@ -46,6 +117,8 @@ def _provider_error_message(exc):
         return "AI सेवा ने उत्तर देने में देर की। कृपया थोड़ी देर बाद पुनः प्रयास करें।"
     if isinstance(exc, ProviderUnavailableError):
         return "AI सेवा अभी नेटवर्क से उपलब्ध नहीं है। कृपया थोड़ी देर बाद पुनः प्रयास करें।"
+    if isinstance(exc, ProviderRateLimitError):
+        return "AI सेवा पर अभी अधिक भार है। कृपया कुछ सेकंड बाद पुनः प्रयास करें।"
     if isinstance(exc, ProviderHTTPError):
         return "AI सेवा से अस्थायी HTTP प्रतिक्रिया समस्या हुई। कृपया बाद में पुनः प्रयास करें।"
     if isinstance(exc, ProviderModelNotFoundError):
@@ -72,7 +145,9 @@ def _source_metadata(sources):
             or provider
             or "उपलब्ध स्रोत"
         )
-        if "data.gov" in provider.lower() or "agmarknet" in provider.lower():
+        if source.get("type") == "historical_statistics":
+            kind = "historical_stats"
+        elif "data.gov" in provider.lower() or "agmarknet" in provider.lower():
             kind = "mandi_status_unknown"
         elif "open-meteo" in provider.lower():
             kind = "weather_status_unknown"
@@ -222,10 +297,7 @@ async def chat_endpoint(
     else:
         session_id, issued_token = create_session(db)
 
-    if session_id not in chat_history:
-        chat_history[session_id] = deque(maxlen=6)
-
-    context = "\n".join(chat_history[session_id])
+    context = "\n".join(_history_for(db, session_id))
 
     profile = db.query(FarmerProfile).filter(FarmerProfile.session_id == session_id).first()
 
@@ -241,8 +313,7 @@ async def chat_endpoint(
             db.add(profile)
         db.commit()
         db.refresh(profile)
-        chat_history[session_id].append(f"User: {request.message}")
-        chat_history[session_id].append("RAMU: जानकारी सहेज ली गई।")
+        _remember(db, session_id, f"User: {request.message}", "RAMU: जानकारी सहेज ली गई।")
         result = {"session_id": session_id, "response": "जानकारी सहेज ली गई।"}
         if issued_token:
             result["session_token"] = issued_token
@@ -282,6 +353,7 @@ async def chat_endpoint(
 
     if (
         not farmer_info.get("district")
+        and not find_district_in_text(request.message)
         and any(word in request.message for word in ("किस किस्म", "कौन-सी किस्म", "बुवाई", "कौन सी किस्म"))
     ):
         return _with_issued_token({
@@ -293,12 +365,16 @@ async def chat_endpoint(
         guard = ScopeGuard(provider)
         scope_result = await guard.check_scope(request.message, context=context)
     except ProviderError as exc:
-        status_code = 504 if isinstance(exc, ProviderTimeoutError) else 503
+        if isinstance(exc, ProviderTimeoutError):
+            status_code = 504
+        elif isinstance(exc, ProviderRateLimitError):
+            status_code = 429
+        else:
+            status_code = 503
         raise HTTPException(status_code=status_code, detail=_provider_error_message(exc))
 
     if scope_result.classification == "OUT_OF_SCOPE":
-        chat_history[session_id].append(f"User: {request.message}")
-        chat_history[session_id].append("RAMU: कृषि सहायक सीमा का उत्तर")
+        _remember(db, session_id, f"User: {request.message}", "RAMU: कृषि सहायक सीमा का उत्तर")
         return _with_issued_token({
             "session_id": session_id,
             "response": "मैं RAMU हूँ, उत्तर प्रदेश के किसानों के लिए बनाया गया कृषि सहायक। मैं खेती, फसल, मिट्टी, सिंचाई, मौसम, मंडी भाव और कृषि योजनाओं से जुड़े सवालों में मदद कर सकता हूँ। कृपया खेती से संबंधित कोई सवाल पूछें."
@@ -306,8 +382,7 @@ async def chat_endpoint(
 
     if scope_result.classification == "NEEDS_CLARIFICATION":
         response_text = scope_result.clarification_question or "क्या आप खेती से संबंधित अपना सवाल स्पष्ट कर सकते हैं?"
-        chat_history[session_id].append(f"User: {request.message}")
-        chat_history[session_id].append(f"RAMU: {response_text}")
+        _remember(db, session_id, f"User: {request.message}", f"RAMU: {response_text}")
         return _with_issued_token({
             "session_id": session_id,
             "response": response_text
@@ -332,7 +407,7 @@ async def chat_endpoint(
         )
 
         # Update context
-        chat_history[session_id].append(f"User: {request.message}\nRAMU: {result['response']}")
+        _remember(db, session_id, f"User: {request.message}\nRAMU: {result['response']}")
 
         return _with_issued_token({
             "session_id": session_id,
@@ -341,7 +416,12 @@ async def chat_endpoint(
             "source_metadata": _source_metadata(result.get('sources', [])),
         }, issued_token)
     except ProviderError as exc:
-        status_code = 504 if isinstance(exc, ProviderTimeoutError) else 503
+        if isinstance(exc, ProviderTimeoutError):
+            status_code = 504
+        elif isinstance(exc, ProviderRateLimitError):
+            status_code = 429
+        else:
+            status_code = 503
         raise HTTPException(status_code=status_code, detail=_provider_error_message(exc))
     except Exception as exc:
         logger.exception("Unhandled AI chat request failure")
