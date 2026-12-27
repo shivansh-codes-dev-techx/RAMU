@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   WeatherIcon,
   WheatIcon,
@@ -8,7 +8,6 @@ import {
   CameraIcon,
   ChatIcon,
   LocationIcon,
-  CheckIcon,
 } from './Icons'
 
 function PageHeader({ title, subtitle, icon: Icon, iconBg, onBack }) {
@@ -34,18 +33,183 @@ function PageHeader({ title, subtitle, icon: Icon, iconBg, onBack }) {
   )
 }
 
-export function WeatherLandingPage({ districts, profile, onBack, onAskChat }) {
-  const [district, setDistrict] = useState(profile.district || districts[0])
-  const [crop, setCrop] = useState('गेहूँ')
-  const [stage, setStage] = useState('पहली सिंचाई (CRI - 21 दिन)')
+const normalizeSearch = value => String(value || '').normalize('NFKC').toLocaleLowerCase('en-IN').trim()
+const DISTRICT_ALIASES = {
+  'बरेली': 'bareilly', 'लखनऊ': 'lucknow', 'कानपुर नगर': 'kanpur kanpur nagar', 'कानपुर देहात': 'kanpur dehat',
+  'कानपुर': 'kanpur', 'आगरा': 'agra', 'वाराणसी': 'varanasi', 'प्रयागराज': 'prayagraj allahabad', 'मेरठ': 'meerut',
+  'गोरखपुर': 'gorakhpur', 'अलीगढ़': 'aligarh', 'झाँसी': 'jhansi', 'झांसी': 'jhansi',
+}
+const CROP_ALIASES = {
+  wheat: ['wheat'], rice: ['rice', 'paddy'], mustard: ['mustard'], maize: ['maize', 'corn'],
+  sugarcane: ['sugarcane', 'sugar cane'], potato: ['potato'], gram: ['gram', 'chickpea'],
+  pulses: ['pulse', 'pulses', 'legume'], vegetables: ['vegetable', 'vegetables'],
+}
+const STAGE_ALIASES = {
+  'बुवाई': ['sowing', 'planting'], 'अंकुरण': ['germination', 'emergence'], 'कल्ले निकलना': ['tillering'],
+  'गांठ बनना': ['stem elongation', 'jointing', 'booting'], 'बालियां निकलना': ['ear emergence', 'heading', 'panicle emergence'],
+  'दाना भरना': ['grain filling', 'grain fill'], 'पकने की अवस्था': ['maturity', 'ripening'], 'नर्सरी/रोपाई': ['nursery', 'transplanting'],
+  'शाखा बनना': ['branching'], 'फूल आना': ['flowering', 'flower'], 'फली बनना': ['pod formation', 'pod filling'],
+  'शाकीय वृद्धि': ['vegetative growth'], 'फूल/रेशा आना': ['tasseling', 'silking'], 'तेज़ बढ़वार': ['grand growth'],
+  'गांठ/पकना': ['cane maturity'], 'कंद बनना': ['tuber formation'], 'कंद बढ़ना': ['tuber bulking'], 'रोपाई': ['planting', 'transplanting'],
+  'फल बनना': ['fruiting', 'fruit formation'], 'तोड़ाई': ['harvesting', 'picking'], 'रोपाई/अंकुरण': ['transplanting', 'germination'],
+  'बुवाई पूर्व पलेवा': ['pre-sowing irrigation', 'pre-sowing'],
+}
 
-  const stages = [
-    'बुवाई पूर्व पलेवा',
-    'पहली सिंचाई (CRI - 21 दिन)',
-    'कल्ले फूटते समय (40-45 दिन)',
-    'बालियाँ निकलते समय (65-70 दिन)',
-    'दाना भरते समय (85-95 दिन)',
-  ]
+function SearchableOptionField({ value, placeholder, options, onSelect, ariaLabel }) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const wrapperRef = useRef(null)
+  const inputRef = useRef(null)
+  const selected = options.find(option => option.value === value)
+  const normalizedQuery = normalizeSearch(query)
+  const filtered = options.filter(option => !normalizedQuery || normalizeSearch(`${option.label} ${option.search || ''}`).includes(normalizedQuery))
+
+  useEffect(() => {
+    if (!open) return undefined
+    const outside = event => { if (!wrapperRef.current?.contains(event.target)) setOpen(false) }
+    const escape = event => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', outside)
+    document.addEventListener('keydown', escape)
+    requestAnimationFrame(() => inputRef.current?.focus())
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+
+  return <div ref={wrapperRef} className="relative">
+    {open ? <div className="rounded-xl border-2 border-gray-200 bg-white">
+      <input ref={inputRef} value={query} onChange={event => setQuery(event.target.value)} className="w-full rounded-xl px-3 py-3 outline-none" placeholder={placeholder} role="combobox" aria-label={ariaLabel} aria-autocomplete="list" aria-expanded="true" />
+      <div className="max-h-52 overflow-y-auto border-t border-gray-100 py-1" role="listbox">
+        {filtered.length > 0 ? filtered.map(option => <button type="button" key={option.value} onMouseDown={event => event.preventDefault()} onClick={() => { onSelect(option.value); setQuery(''); setOpen(false) }} className="block w-full px-3 py-2 text-left text-sm hover:bg-sky-50" role="option">{option.label}</button>) : <p className="px-3 py-2 text-sm text-gray-500">कोई विकल्प नहीं मिला</p>}
+      </div>
+    </div> : <button type="button" onClick={() => { setQuery(''); setOpen(true) }} className="w-full rounded-xl border-2 border-gray-200 px-3 py-3 text-left font-normal text-gray-700">{selected?.label || placeholder}</button>}
+  </div>
+}
+
+function AgentAdvicePanel({ apiBase, sessionId, sessionToken, agent, message, disabled = false }) {
+  const [state, setState] = useState('idle')
+  const [response, setResponse] = useState('')
+
+  const askAgent = async () => {
+    if (!sessionId) {
+      setResponse('एजेंट सलाह के लिए पहले लॉगिन करें।')
+      return
+    }
+    setState('loading')
+    setResponse('')
+    try {
+      const result = await fetch(`${apiBase}/api/v1/agent-demo`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sessionToken ? { 'X-Session-Token': sessionToken } : {}),
+        },
+        body: JSON.stringify({ agent, message, session_id: sessionId }),
+      })
+      const data = await result.json().catch(() => ({}))
+      if (!result.ok) throw new Error(data.detail || 'एजेंट सलाह अभी उपलब्ध नहीं है।')
+      setResponse(data.response || 'एजेंट ने अभी कोई सलाह नहीं दी।')
+      setState('ready')
+    } catch (error) {
+      setResponse(error.message || 'एजेंट सलाह अभी उपलब्ध नहीं है।')
+      setState('error')
+    }
+  }
+
+  return <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="text-xs font-extrabold uppercase tracking-wide text-emerald-700">AI Agent सहायता</p>
+        <p className="mt-1 text-sm text-emerald-950">इस module के agent से आपके चुने हुए विवरण पर विस्तृत सलाह लें।</p>
+      </div>
+      <button type="button" onClick={askAgent} disabled={disabled || state === 'loading'} className="rounded-xl bg-ramu-accent px-4 py-2.5 text-sm font-extrabold text-white hover:bg-ramu-dark disabled:cursor-not-allowed disabled:opacity-60">
+        {state === 'loading' ? 'सलाह तैयार हो रही है…' : 'AI agent से सलाह लें'}
+      </button>
+    </div>
+    {response && <p className="mt-3 rounded-xl border border-emerald-200 bg-white p-3 text-sm leading-6 text-ramu-text" aria-live="polite">{response}</p>}
+  </div>
+}
+
+export function WeatherLandingPage({ districts, profile, apiBase, sessionId, sessionToken, onBack, onAskChat }) {
+  const [district, setDistrict] = useState(profile.district || '')
+  const [districtOptions, setDistrictOptions] = useState(districts.map(name => ({ name, english_name: DISTRICT_ALIASES[name] || '' })))
+  const savedCrops = [...new Set([...(Array.isArray(profile.current_crops) ? profile.current_crops : []), ...(Array.isArray(profile.primary_crops) ? profile.primary_crops : [])])]
+  const [crop, setCrop] = useState('')
+  const [stage, setStage] = useState('')
+  const [weather, setWeather] = useState(null)
+  const [weatherState, setWeatherState] = useState('idle')
+  const [weatherRetry, setWeatherRetry] = useState(0)
+
+  const stageMap = {
+    wheat: ['बुवाई', 'अंकुरण', 'कल्ले निकलना', 'गांठ बनना', 'बालियां निकलना', 'दाना भरना', 'पकने की अवस्था'],
+    rice: ['नर्सरी/रोपाई', 'कल्ले निकलना', 'गांठ बनना', 'बालियां निकलना', 'दाना भरना', 'पकने की अवस्था'],
+    mustard: ['बुवाई', 'अंकुरण', 'शाखा बनना', 'फूल आना', 'फली बनना', 'पकने की अवस्था'],
+    maize: ['बुवाई', 'अंकुरण', 'शाकीय वृद्धि', 'फूल/रेशा आना', 'दाना भरना', 'पकने की अवस्था'],
+    sugarcane: ['रोपाई/अंकुरण', 'कल्ले निकलना', 'तेज़ बढ़वार', 'गांठ/पकना'],
+    potato: ['रोपाई', 'अंकुरण', 'कंद बनना', 'कंद बढ़ना', 'पकने की अवस्था'],
+    gram: ['बुवाई', 'अंकुरण', 'शाखा बनना', 'फूल आना', 'फली बनना', 'पकने की अवस्था'],
+    pulses: ['बुवाई', 'अंकुरण', 'शाकीय वृद्धि', 'फूल आना', 'फली बनना', 'पकने की अवस्था'],
+    vegetables: ['रोपाई/अंकुरण', 'शाकीय वृद्धि', 'फूल आना', 'फल बनना', 'तोड़ाई'],
+  }
+
+  const cropKey = value => {
+    const text = String(value || '').toLocaleLowerCase('hi')
+    if (text.includes('गेहूँ') || text.includes('wheat')) return 'wheat'
+    if (text.includes('धान') || text.includes('rice') || text.includes('paddy')) return 'rice'
+    if (text.includes('सरसों') || text.includes('mustard')) return 'mustard'
+    if (text.includes('मक्का') || text.includes('maize')) return 'maize'
+    if (text.includes('गन्ना') || text.includes('sugarcane')) return 'sugarcane'
+    if (text.includes('आलू') || text.includes('potato')) return 'potato'
+    if (text.includes('चना') || text.includes('gram')) return 'gram'
+    if (text.includes('दलहन') || text.includes('pulse')) return 'pulses'
+    if (text.includes('सब्जी') || text.includes('vegetable')) return 'vegetables'
+    return null
+  }
+
+  const stages = stageMap[cropKey(crop)] || []
+  const districtChoices = districtOptions.map(option => ({ value: option.name, label: option.name, search: `${option.english_name || ''} ${DISTRICT_ALIASES[option.name] || ''}` }))
+  const cropChoices = savedCrops.map(value => ({ value, label: value, search: (CROP_ALIASES[cropKey(value)] || []).join(' ') }))
+  const stageChoices = stages.map(value => ({ value, label: value, search: (STAGE_ALIASES[value] || []).join(' ') }))
+
+  useEffect(() => {
+    if (!district && profile.district) setDistrict(profile.district)
+  }, [profile.district, district])
+
+  useEffect(() => {
+    fetch(`${apiBase}/api/v1/locations/districts`)
+      .then(response => response.ok ? response.json() : Promise.reject(new Error('districts unavailable')))
+      .then(data => { if (Array.isArray(data.districts)) setDistrictOptions(data.districts) })
+      .catch(() => {})
+  }, [apiBase])
+
+  useEffect(() => {
+    if (crop && !savedCrops.includes(crop)) {
+      setCrop('')
+      setStage('')
+    }
+  }, [profile.current_crops, profile.primary_crops])
+
+  useEffect(() => {
+    if (stage && !stages.includes(stage)) setStage('')
+  }, [crop])
+
+  useEffect(() => {
+    if (!district || !crop || !stage) {
+      setWeather(null)
+      setWeatherState('idle')
+      return undefined
+    }
+    let active = true
+    setWeather(null)
+    setWeatherState('loading')
+    fetch(`${apiBase}/api/v1/weather?district=${encodeURIComponent(district)}&crop=${encodeURIComponent(crop)}&stage=${encodeURIComponent(stage)}`)
+      .then(response => response.ok ? response.json() : Promise.reject(new Error('unavailable')))
+      .then(data => { if (active) { setWeather(data); setWeatherState('ready') } })
+      .catch(() => { if (active) { setWeather(null); setWeatherState('unavailable') } })
+    return () => { active = false }
+  }, [apiBase, district, crop, stage, weatherRetry])
 
   return (
     <div className="space-y-5">
@@ -63,58 +227,16 @@ export function WeatherLandingPage({ districts, profile, onBack, onAskChat }) {
             <LocationIcon className="w-5 h-5 text-sky-700" />
             1. अपना ज़िला चुनें
           </h3>
-          <div className="flex flex-wrap gap-2">
-            {districts.map(d => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setDistrict(d)}
-                className={`px-3.5 py-2 rounded-full text-sm font-bold border transition ${
-                  district === d
-                    ? 'bg-sky-700 text-white border-sky-700'
-                    : 'bg-sky-50/50 text-sky-900 border-sky-200 hover:border-sky-400'
-                }`}
-              >
-                {d}
-              </button>
-            ))}
-          </div>
+          <SearchableOptionField value={district} placeholder="जिला खोजें" options={districtChoices} onSelect={setDistrict} ariaLabel="जिला खोजें" />
 
           <div className="pt-2">
             <label className="block text-sm font-bold text-ramu-dark mb-2">2. फसल चुनें</label>
-            <div className="grid grid-cols-3 gap-2">
-              {['गेहूँ', 'धान', 'सरसों'].map(c => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setCrop(c)}
-                  className={`py-2.5 rounded-xl text-sm font-bold border transition ${
-                    crop === c ? 'bg-ramu-accent text-white border-ramu-accent' : 'bg-white border-gray-300 text-gray-700'
-                  }`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
+            {savedCrops.length > 0 ? <SearchableOptionField value={crop} placeholder="फसल खोजें" options={cropChoices} onSelect={value => { setCrop(value); setStage('') }} ariaLabel="फसल खोजें" /> : <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">आपकी वर्तमान फसल उपलब्ध नहीं है। विश्लेषण के लिए पहले मेरा खेत में वर्तमान फसल जोड़ें।</p>}
           </div>
 
           <div>
             <label className="block text-sm font-bold text-ramu-dark mb-2">3. फसल की वर्तमान अवस्था</label>
-            <div className="space-y-2">
-              {stages.map(s => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setStage(s)}
-                  className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-semibold border transition flex items-center justify-between ${
-                    stage === s ? 'bg-sky-50 border-sky-600 text-sky-950' : 'bg-white border-gray-200 text-gray-700'
-                  }`}
-                >
-                  <span>{s}</span>
-                  {stage === s && <CheckIcon className="w-4 h-4 text-sky-700" />}
-                </button>
-              ))}
-            </div>
+            {crop && stages.length > 0 ? <SearchableOptionField value={stage} placeholder="अवस्था खोजें" options={stageChoices} onSelect={setStage} ariaLabel="फसल अवस्था खोजें" /> : <p className="text-sm text-gray-500">पहले फसल चुनें; उसी फसल की उपलब्ध अवस्थाएँ यहाँ दिखेंगी।</p>}
           </div>
         </div>
 
@@ -123,43 +245,103 @@ export function WeatherLandingPage({ districts, profile, onBack, onAskChat }) {
             <span className="inline-block bg-white/15 px-3 py-1 rounded-full text-xs font-bold">
               चयनित विवरण
             </span>
-            <h3 className="text-2xl font-extrabold">{district} — {crop}</h3>
-            <p className="text-sky-100 text-sm leading-relaxed">
-              अवस्था: <strong>{stage}</strong>
-            </p>
+            <h3 className="text-2xl font-extrabold">{district || 'जिला चुनें'}{crop ? ` — ${crop}` : ''}</h3>
+            {stage && <p className="text-sky-100 text-sm leading-relaxed">अवस्था: <strong>{stage}</strong></p>}
             <div className="bg-white/10 rounded-2xl p-4 text-sm text-sky-50 space-y-1.5">
-              <p>• सिंचाई से पहले आज और अगले 2 दिनों की बारिश का अनुमान जाँच लें।</p>
-              <p>• तेज़ हवा चलने पर सिंचाई टालें ताकि फसल गिरने से बचे।</p>
+              {weatherState === 'loading' && <p>मौसम की जानकारी लोड हो रही है…</p>}
+              {weatherState === 'idle' && <p>विश्लेषण के लिए जिला, फसल और फसल अवस्था चुनें।</p>}
+              {weatherState === 'unavailable' && <><p>इस जिले के लिए लाइव मौसम अभी उपलब्ध नहीं है। स्थानीय वर्षा और खेत की नमी भी जाँचें।</p><button type="button" onClick={() => setWeatherRetry(value => value + 1)} className="mt-2 rounded-lg bg-white/20 px-3 py-2 text-xs font-bold text-white hover:bg-white/30">फिर कोशिश करें</button></>}
+              {weather?.current && <><p>स्थिति: {weather.current.condition || 'उपलब्ध नहीं'} · तापमान: {weather.current.temperature_2m ?? 'उपलब्ध नहीं'}°C · नमी: {weather.current.relative_humidity_2m ?? 'उपलब्ध नहीं'}%</p><p>अभी वर्षा: {weather.current.precipitation ?? 'उपलब्ध नहीं'} mm · हवा: {weather.current.wind_speed_10m ?? 'उपलब्ध नहीं'} km/h</p><p>अगले 48 घंटे: वर्षा {weather.daily?.precipitation_sum?.slice?.(0, 2).filter(v => v !== null && v !== undefined).reduce((sum, value) => sum + value, 0) ?? 'उपलब्ध नहीं'} mm · अधिकतम वर्षा संभावना {Math.max(...(weather.daily?.precipitation_probability_max?.slice?.(0, 2).filter(v => v !== null && v !== undefined) || [0]))}%</p><p className="text-xs text-sky-200">स्रोत: {weather.source} · अंतिम अपडेट: {weather.updated_at || 'समय उपलब्ध नहीं'}</p></>}
+              {weather?.analysis?.recommendations?.length > 0 && <div className="border-t border-white/20 pt-3 mt-3"><p className="font-extrabold mb-2">मौसम और सिंचाई विश्लेषण</p>{weather.analysis.recommendations.map((recommendation, index) => <p key={index} className="mb-2">{index + 1}. {recommendation}</p>)}</div>}
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => onAskChat(`${district} का आज का मौसम बताएं और ${crop} की "${stage}" अवस्था में सिंचाई सलाह दें`)}
+            onClick={() => onAskChat(`${district || 'मेरे जिले'} का मौसम और ${crop || 'मेरी फसल'} की ${stage || 'वर्तमान'} अवस्था में सिंचाई सलाह समझाएं`)}
             className="w-full bg-amber-400 hover:bg-amber-300 text-ramu-dark font-extrabold py-4 px-5 rounded-2xl text-base flex items-center justify-center gap-2 shadow-lg min-h-[56px]"
           >
             <ChatIcon className="w-5 h-5" />
-            <span>{district} का लाइव मौसम और सिंचाई पूछें</span>
+            <span>और जानकारी चाहिए? RAMU से चैट में पूछें।</span>
           </button>
+          <AgentAdvicePanel
+            apiBase={apiBase}
+            sessionId={sessionId}
+            sessionToken={sessionToken}
+            agent="weather_water"
+            message={`${district || 'मेरे जिले'} में ${crop || 'मेरी फसल'} की ${stage || 'वर्तमान'} अवस्था में मौसम और सिंचाई सलाह समझाएं`}
+            disabled={!district || !crop || !stage}
+          />
         </div>
       </div>
     </div>
   )
 }
 
-export function CropPlanningLandingPage({ districts, profile, onBack, onAskChat }) {
-  const [crop, setCrop] = useState('गेहूँ')
-  const [sowingWindow, setSowingWindow] = useState('समय पर बुवाई (नवंबर)')
-  const [region, setRegion] = useState(profile.district || districts[0])
-  const [checkedSteps, setCheckedSteps] = useState({ prep: true, seed: false, fert: false })
+export function CropPlanningLandingPage({ districts, profile, apiBase, sessionId, sessionToken, onBack, onAskChat }) {
+  const [crop, setCrop] = useState('')
+  const [sowingWindow, setSowingWindow] = useState('')
+  const [region, setRegion] = useState(profile.district || '')
+  const [districtOptions, setDistrictOptions] = useState(districts.map(name => ({ name, english_name: DISTRICT_ALIASES[name] || '' })))
+  const [area, setArea] = useState('')
+  const [areaUnit, setAreaUnit] = useState('acre')
+  const [soil, setSoil] = useState(profile.soil_type || '')
+  const [irrigation, setIrrigation] = useState(profile.irrigation_available || '')
+  const [plan, setPlan] = useState(null)
+  const [planState, setPlanState] = useState('idle')
+  const [planError, setPlanError] = useState('')
 
-  const toggle = (key) => setCheckedSteps(prev => ({ ...prev, [key]: !prev[key] }))
+  const cropOptions = [
+    ['गेहूँ', 'wheat'], ['धान', 'rice paddy'], ['सरसों', 'mustard'], ['आलू', 'potato'],
+    ['मक्का', 'maize corn'], ['चना', 'gram chickpea'],
+  ].map(([value, search]) => ({ value, label: value, search }))
+  const districtChoices = districtOptions.map(option => ({ value: option.name, label: option.name, search: `${option.english_name || ''} ${DISTRICT_ALIASES[option.name] || ''}` }))
+  const sowingOptions = [
+    { value: 'जल्दी बुवाई', label: 'जल्दी बुवाई', search: 'early' },
+    { value: 'समय पर बुवाई', label: 'समय पर बुवाई', search: 'on time timely' },
+    { value: 'देर से बुवाई', label: 'देर से बुवाई', search: 'late delayed' },
+  ]
+
+  useEffect(() => {
+    fetch(`${apiBase}/api/v1/locations/districts`)
+      .then(response => response.ok ? response.json() : Promise.reject(new Error('districts unavailable')))
+      .then(data => { if (Array.isArray(data.districts)) setDistrictOptions(data.districts) })
+      .catch(() => {})
+  }, [apiBase])
+
+  useEffect(() => {
+    setSoil(profile.soil_type || '')
+    setIrrigation(profile.irrigation_available || '')
+    if (!region && profile.district) setRegion(profile.district)
+  }, [profile.soil_type, profile.irrigation_available, profile.district])
+
+  const generatePlan = async () => {
+    setPlanError('')
+    if (!crop || !region || !sowingWindow || !area || Number(area) <= 0) {
+      setPlanError('कृपया फसल, जिला, बुवाई का समय और सकारात्मक क्षेत्रफल चुनें।')
+      return
+    }
+    setPlan(null)
+    setPlanState('loading')
+    try {
+      const response = await fetch(`${apiBase}/api/v1/crop-plan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ crop, district: region, sowing_timing: sowingWindow, area: Number(area), area_unit: areaUnit, soil_type: soil || null, irrigation: irrigation || null }) })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.detail || 'योजना तैयार नहीं हो सकी।')
+      setPlan(data)
+      setPlanState('ready')
+    } catch (error) {
+      setPlanError(error.message || 'योजना तैयार नहीं हो सकी।')
+      setPlanState('error')
+    }
+  }
+
+  const sectionLabels = { seed_varieties: '1. उपयुक्त बीज/किस्म', land_preparation: '2. भूमि तैयारी और बुवाई', fertilizer: '3. उर्वरक और पोषण', irrigation: '4. सिंचाई योजना', protection: '5. फसल सुरक्षा', harvest: '6. कटाई और उत्पादन अनुमान', economics: '7. लागत और आर्थिक विश्लेषण' }
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="फसल बुवाई और किस्म योजना"
-        subtitle="फसल, बुवाई का समय और क्षेत्र चुनकर तैयारी की जाँच करें"
+        subtitle="एक फसल, क्षेत्र और बुवाई समय चुनकर अपना क्षेत्र-आधारित प्लान बनाएँ"
         icon={WheatIcon}
         iconBg="bg-emerald-100 text-emerald-800"
         onBack={onBack}
@@ -169,95 +351,48 @@ export function CropPlanningLandingPage({ districts, profile, onBack, onAskChat 
         <div className="bg-white rounded-3xl border border-emerald-200 p-5 space-y-4 shadow-xs">
           <div>
             <label className="block text-sm font-bold text-ramu-dark mb-2">1. फसल चुनें</label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {['गेहूँ', 'धान', 'सरसों', 'चना'].map(c => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setCrop(c)}
-                  className={`py-3 rounded-xl text-sm font-bold border transition ${
-                    crop === c ? 'bg-ramu-accent text-white border-ramu-accent' : 'bg-white border-gray-300 text-gray-700'
-                  }`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
+            <SearchableOptionField value={crop} placeholder="फसल खोजें" options={cropOptions} onSelect={value => { setCrop(value); setPlan(null) }} ariaLabel="फसल खोजें" />
           </div>
 
           <div>
             <label className="block text-sm font-bold text-ramu-dark mb-2">2. बुवाई का समय</label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {['अगेती बुवाई', 'समय पर बुवाई (नवंबर)', 'पछेती बुवाई (दिसंबर)'].map(w => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => setSowingWindow(w)}
-                  className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold border transition ${
-                    sowingWindow === w ? 'bg-emerald-50 border-emerald-600 text-emerald-950' : 'bg-white border-gray-200 text-gray-700'
-                  }`}
-                >
-                  {w}
-                </button>
-              ))}
-            </div>
+            <SearchableOptionField value={sowingWindow} placeholder="बुवाई का समय चुनें" options={sowingOptions} onSelect={value => { setSowingWindow(value); setPlan(null) }} ariaLabel="बुवाई का समय" />
           </div>
 
           <div>
             <label className="block text-sm font-bold text-ramu-dark mb-2">3. आपका जिला</label>
-            <div className="flex flex-wrap gap-1.5">
-              {districts.map(d => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setRegion(d)}
-                  className={`px-3 py-1.5 rounded-full text-xs sm:text-sm font-bold border ${
-                    region === d ? 'bg-ramu-dark text-white border-ramu-dark' : 'bg-white text-gray-700 border-gray-300'
-                  }`}
-                >
-                  {d}
-                </button>
-              ))}
+            <SearchableOptionField value={region} placeholder="जिला खोजें" options={districtChoices} onSelect={value => { setRegion(value); setPlan(null) }} ariaLabel="जिला खोजें" />
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold text-ramu-dark mb-2">आप इस फसल की कितनी जमीन पर बुवाई करना चाहते हैं?</label>
+            <div className="flex gap-2">
+              <input type="number" min="0.01" step="0.01" value={area} onChange={event => { setArea(event.target.value); setPlan(null) }} className="w-1/2 rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="क्षेत्रफल" />
+              <select value={areaUnit} onChange={event => { setAreaUnit(event.target.value); setPlan(null) }} className="flex-1 rounded-xl border-2 border-gray-200 px-3 py-3"><option value="acre">एकड़</option><option value="hectare">हेक्टेयर</option><option value="bigha" disabled>बीघा (रूपांतरण उपलब्ध नहीं)</option></select>
             </div>
+            <p className="text-xs text-gray-500 mt-1">यह चुनी हुई फसल का क्षेत्र है, आपकी पूरी जमीन नहीं।</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block text-sm font-bold text-ramu-dark">मिट्टी (इस प्लान के लिए)<select value={soil} onChange={event => { setSoil(event.target.value); setPlan(null) }} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">प्रोफ़ाइल से उपलब्ध नहीं</option><option>दोमट मिट्टी</option><option>बलुई मिट्टी</option><option>चिकनी मिट्टी</option><option>जलोढ़ मिट्टी</option></select></label>
+            <label className="block text-sm font-bold text-ramu-dark">सिंचाई (इस प्लान के लिए)<select value={irrigation} onChange={event => { setIrrigation(event.target.value); setPlan(null) }} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">प्रोफ़ाइल से उपलब्ध नहीं</option><option>वर्षा आधारित</option><option>नहर</option><option>ट्यूबवेल</option><option>बोरवेल</option><option>कुआँ</option></select></label>
           </div>
         </div>
 
         <div className="bg-white rounded-3xl border border-emerald-200 p-5 flex flex-col justify-between gap-5 shadow-xs">
-          <div className="space-y-3">
-            <h3 className="text-lg font-extrabold text-ramu-dark">बुवाई से पहले की जाँच सूची (Checklist)</h3>
-            {[
-              ['prep', 'खेत की गहरी जुताई और समतलीकरण पूरा है'],
-              ['seed', 'प्रमाणित व रोग-रोधी बीज का चयन और बीजोपचार'],
-              ['fert', 'खेत की नमी (पलेवा) और बुवाई विधि तय है'],
-            ].map(([key, text]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => toggle(key)}
-                className={`w-full text-left p-3.5 rounded-xl border flex items-center gap-3 transition ${
-                  checkedSteps[key] ? 'bg-emerald-50 border-emerald-400 text-emerald-950' : 'bg-gray-50 border-gray-200 text-gray-700'
-                }`}
-              >
-                <span className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                  checkedSteps[key] ? 'bg-ramu-accent text-white' : 'bg-white border border-gray-300'
-                }`}>
-                  {checkedSteps[key] && <CheckIcon className="w-4 h-4" />}
-                </span>
-                <span className="text-sm font-semibold">{text}</span>
-              </button>
-            ))}
-          </div>
+          <div className="space-y-3"><h3 className="text-lg font-extrabold text-ramu-dark">चुने हुए प्लान का सार</h3><p className="text-sm text-gray-700">फसल: <strong>{crop || 'चुनें'}</strong></p><p className="text-sm text-gray-700">जिला: <strong>{region || 'चुनें'}</strong></p><p className="text-sm text-gray-700">बुवाई: <strong>{sowingWindow || 'चुनें'}</strong></p><p className="text-sm text-gray-700">क्षेत्र: <strong>{area ? `${area} ${areaUnit === 'acre' ? 'एकड़' : 'हेक्टेयर'}` : 'भरें'}</strong></p>{planError && <p className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{planError}</p>}</div>
 
           <button
             type="button"
-            onClick={() => onAskChat(`${region} जिले में ${crop} की ${sowingWindow} के लिए उपयुक्त किस्म और बुवाई का तरीका बताएं`)}
-            className="w-full bg-ramu-accent hover:bg-ramu-dark text-white font-extrabold py-4 px-5 rounded-2xl text-base flex items-center justify-center gap-2 min-h-[56px] shadow-md"
+            onClick={generatePlan}
+            disabled={planState === 'loading'}
+            className="w-full bg-ramu-accent hover:bg-ramu-dark text-white font-extrabold py-4 px-5 rounded-2xl text-base flex items-center justify-center gap-2 min-h-[56px] shadow-md disabled:opacity-60"
           >
-            <ChatIcon className="w-5 h-5" />
-            <span>{crop} की उन्नत किस्म व बुवाई पूछें</span>
+            <span>{planState === 'loading' ? 'योजना तैयार हो रही है…' : 'फसल योजना बनाएँ'}</span>
           </button>
         </div>
       </div>
+      {planState === 'ready' && plan && <div className="space-y-4"><div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-sm text-emerald-950">यह योजना <strong>{plan.inputs.area} {plan.inputs.area_unit === 'acre' ? 'एकड़' : 'हेक्टेयर'}</strong> क्षेत्र के लिए है। आंतरिक गणना: {plan.inputs.area_hectares || 'उपलब्ध नहीं'} हेक्टेयर। {plan.data_type === 'DEMO DATA' && <span className="ml-2 inline-flex rounded-full bg-amber-200 px-2 py-0.5 text-xs font-extrabold text-amber-950">DEMO DATA</span>}</div>{Object.entries(plan.sections).map(([key, section]) => <section key={key} className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-extrabold text-ramu-dark">{sectionLabels[key]}</h3><span className={`text-xs font-bold px-2 py-1 rounded-full ${section.data_type === 'DEMO DATA' ? 'bg-amber-200 text-amber-950' : section.status === 'available' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{section.data_type === 'DEMO DATA' ? 'DEMO DATA' : section.status === 'available' ? 'सत्यापित डेटा' : 'डेटा उपलब्ध नहीं'}</span></div><p className="text-sm text-gray-700 mt-2">{section.message}</p>{section.details && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">{section.details.map(detail => <div key={detail.label} className="rounded-xl bg-ramu-bg p-3 text-sm"><p className="text-gray-500">{detail.label}</p><p className="font-bold text-ramu-dark mt-1">{detail.value}</p></div>)}</div>}{section.items && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">{section.items.map(item => <div key={item.name} className="rounded-xl bg-ramu-bg p-3 text-sm"><strong>{item.name}</strong><p className="text-gray-700 mt-1">{item.why}</p><p className="text-gray-600 mt-1">अवधि: {item.duration}</p><p className="text-gray-600 mt-1">सीमा: {item.limitations}</p></div>)}</div>}{section.source && <p className="text-xs text-gray-500 mt-3">स्रोत: {section.source.title}, {section.source.authority}{section.source.page ? `, पृष्ठ ${section.source.page}` : ''}</p>}<button type="button" onClick={() => onAskChat(`${region} में ${crop} की ${sowingWindow} के लिए ${sectionLabels[key]} समझाएं`)} className="mt-3 text-sm font-bold text-ramu-accent hover:text-ramu-dark">इस बारे में और जानना है? RAMU से पूछें।</button></section>)}{plan.limitations?.length > 0 && <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm text-amber-950"><strong>सीमाएँ:</strong> {plan.limitations.join(' ')}</div>}<AgentAdvicePanel apiBase={apiBase} sessionId={sessionId} sessionToken={sessionToken} agent="crop_planning" message={`${region} में ${crop} की ${sowingWindow} के लिए फसल योजना और किस्म/बुवाई सलाह समझाएं`} /></div>}
     </div>
   )
 }
@@ -366,13 +501,26 @@ export function CropHealthLandingPage({ onBack, onAskChat, onOpenPhotoUpload }) 
   )
 }
 
-export function MandiLandingPage({ districts, profile, onBack, onAskChat }) {
+export function MandiLandingPage({ districts, profile, apiBase, onBack, onAskChat }) {
   const [crop, setCrop] = useState('गेहूँ')
   const [district, setDistrict] = useState(profile.district || districts[0])
   const [quintals, setQuintals] = useState('20')
-  const [ratePerQuintal, setRatePerQuintal] = useState('2425')
+  const [ratePerQuintal, setRatePerQuintal] = useState('')
+  const [prices, setPrices] = useState(null)
+  const [priceState, setPriceState] = useState('idle')
+  const [priceRetry, setPriceRetry] = useState(0)
 
   const totalEstimate = (Number(quintals) || 0) * (Number(ratePerQuintal) || 0)
+
+  useEffect(() => {
+    let active = true
+    setPriceState('loading')
+    fetch(`${apiBase}/api/v1/mandi?crop=${encodeURIComponent(crop)}&district=${encodeURIComponent(district)}`)
+      .then(response => response.ok ? response.json() : Promise.reject(new Error('unavailable')))
+      .then(data => { if (active) { setPrices(data); setPriceState('ready') } })
+      .catch(() => { if (active) { setPrices(null); setPriceState('unavailable') } })
+    return () => { active = false }
+  }, [apiBase, crop, district, priceRetry])
 
   return (
     <div className="space-y-5">
@@ -430,6 +578,15 @@ export function MandiLandingPage({ districts, profile, onBack, onAskChat }) {
             <ChatIcon className="w-5 h-5" />
             <span>{district} मंडी का लाइव भाव पूछें</span>
           </button>
+        </div>
+
+        <div className="bg-orange-50 rounded-3xl border border-orange-200 p-5 space-y-3 shadow-xs">
+          <h3 className="text-lg font-extrabold text-orange-950">उपलब्ध मंडी डेटा</h3>
+          {priceState === 'loading' && <p className="text-sm text-orange-900">मंडी भाव लोड हो रहा है…</p>}
+          {priceState === 'unavailable' && <><p className="text-sm text-orange-900">मंडी API उपलब्ध नहीं है। नीचे का हिसाब केवल मैनुअल अनुमान है।</p><button type="button" onClick={() => setPriceRetry(value => value + 1)} className="rounded-lg bg-white px-3 py-2 text-xs font-bold text-orange-800 border border-orange-200">फिर कोशिश करें</button></>}
+          {priceState === 'ready' && <p className="text-xs text-orange-800">स्थिति: {prices?.status || 'उपलब्ध'} · स्रोत: {prices?.source || 'उपलब्ध स्रोत'} · भाव की तिथि रिकॉर्ड के अनुसार है।</p>}
+          {priceState === 'ready' && !prices?.items?.length && <p className="text-sm text-orange-900">इस फसल और जिले के लिए कोई रिकॉर्ड नहीं मिला।</p>}
+          {(prices?.items || []).slice(0, 5).map((item, index) => <div key={`${item.mandi}-${index}`} className="bg-white rounded-xl p-3 text-sm"><strong>{item.mandi}</strong> · {item.commodity}<br />न्यूनतम ₹{item.min_price || '—'} · अधिकतम ₹{item.max_price || '—'} · मॉडल ₹{item.modal_price || '—'}<br /><span className="text-xs text-gray-600">तिथि: {item.updated_at || '—'} · स्रोत: {item.source}</span></div>)}
         </div>
 
         {/* Offline Manual Crop Value Calculator */}
@@ -568,17 +725,70 @@ export function SoilLandingPage({ profile, onBack, onAskChat }) {
   )
 }
 
+export function ResidueManagementPage({ apiBase, profile, districts, sessionId, sessionToken, onBack, onAskChat }) {
+  const [crop, setCrop] = useState('गेहूँ')
+  const [district, setDistrict] = useState(profile.district || '')
+  const [districtOptions, setDistrictOptions] = useState(districts.map(name => ({ name, english_name: DISTRICT_ALIASES[name] || '' })))
+  const [area, setArea] = useState('')
+  const [areaUnit, setAreaUnit] = useState('acre')
+  const [residueType, setResidueType] = useState('गेहूँ का अवशेष')
+  const [quantity, setQuantity] = useState('')
+  const [machinery, setMachinery] = useState('')
+  const [intendedUse, setIntendedUse] = useState('खेत में प्रबंधन')
+  const [result, setResult] = useState(null)
+  const [state, setState] = useState('idle')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    fetch(`${apiBase}/api/v1/locations/districts`).then(response => response.ok ? response.json() : Promise.reject(new Error('districts unavailable'))).then(data => { if (Array.isArray(data.districts)) setDistrictOptions(data.districts) }).catch(() => {})
+  }, [apiBase])
+
+  const districtChoices = districtOptions.map(option => ({ value: option.name, label: option.name, search: `${option.english_name || ''} ${DISTRICT_ALIASES[option.name] || ''}` }))
+  const analyze = async () => {
+    setError('')
+    if (!district || !area || Number(area) <= 0) return setError('कृपया जिला और सकारात्मक क्षेत्रफल भरें।')
+    setState('loading'); setResult(null)
+    try {
+      const response = await fetch(`${apiBase}/api/v1/residue-analysis`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ crop, district, area: Number(area), area_unit: areaUnit, residue_type: residueType, quantity: quantity ? Number(quantity) : null, machinery, intended_use: intendedUse }) })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.detail || 'विश्लेषण उपलब्ध नहीं है।')
+      setResult(data); setState('ready')
+    } catch (err) { setError(err.message || 'विश्लेषण उपलब्ध नहीं है।'); setState('error') }
+  }
+
+  return <div className="space-y-5">
+    <PageHeader title="फसल अवशेष और पराली प्रबंधन" subtitle="अवशेष जलाने के बजाय उपयोग, मशीनरी और संभावित सेवाएँ खोजें" icon={SoilSproutIcon} iconBg="bg-lime-100 text-lime-800" onBack={onBack} />
+    <div className="bg-white rounded-3xl border border-lime-200 p-5 space-y-4 shadow-xs">
+      <div className="flex items-center justify-between"><h3 className="text-lg font-extrabold text-ramu-dark">किसान की जानकारी</h3><span className="text-xs font-extrabold rounded-full bg-amber-200 text-amber-950 px-2 py-1">DEMO DATA</span></div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <label className="text-sm font-bold text-ramu-dark">फसल<select value={crop} onChange={event => setCrop(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option>गेहूँ</option><option>धान</option></select></label>
+        <label className="text-sm font-bold text-ramu-dark">जिला<div className="mt-1"><SearchableOptionField value={district} placeholder="जिला खोजें" options={districtChoices} onSelect={setDistrict} ariaLabel="जिला खोजें" /></div></label>
+        <label className="text-sm font-bold text-ramu-dark">खेत का क्षेत्रफल<div className="mt-1 flex gap-2"><input type="number" min="0.01" step="0.01" value={area} onChange={event => setArea(event.target.value)} className="w-1/2 rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="क्षेत्र" /><select value={areaUnit} onChange={event => setAreaUnit(event.target.value)} className="flex-1 rounded-xl border-2 border-gray-200 px-3 py-3"><option value="acre">एकड़</option><option value="hectare">हेक्टेयर</option></select></div></label>
+        <label className="text-sm font-bold text-ramu-dark">अवशेष प्रकार<select value={residueType} onChange={event => setResidueType(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option>गेहूँ का अवशेष</option><option>धान का पुआल</option></select></label>
+        <label className="text-sm font-bold text-ramu-dark">अनुमानित मात्रा (वैकल्पिक)<input type="number" min="0" step="0.1" value={quantity} onChange={event => setQuantity(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="टन" /></label>
+        <label className="text-sm font-bold text-ramu-dark">उपलब्ध मशीनरी<select value={machinery} onChange={event => setMachinery(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">कोई नहीं/पता नहीं</option><option>Happy Seeder</option><option>Super Seeder</option><option>Straw Baler</option><option>Rotavator</option><option>Residue collection service</option></select></label>
+      </div>
+      <label className="block text-sm font-bold text-ramu-dark">आप क्या करना चाहते हैं?<select value={intendedUse} onChange={event => setIntendedUse(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option>खेत में प्रबंधन</option><option>बेचना</option><option>मशीनरी/सेवा ढूँढना</option><option>कम्पोस्ट/प्रसंस्करण देखना</option></select></label>
+      {error && <p className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-800">{error}</p>}
+      <button type="button" onClick={analyze} disabled={state === 'loading'} className="w-full sm:w-auto bg-lime-700 hover:bg-lime-800 text-white font-extrabold rounded-xl px-5 py-3 disabled:opacity-60">{state === 'loading' ? 'विश्लेषण हो रहा है…' : 'अवशेष विकल्प खोजें'}</button>
+      <AgentAdvicePanel apiBase={apiBase} sessionId={sessionId} sessionToken={sessionToken} agent="sustainable_farming" message={`${district || 'मेरे जिले'} में ${residueType} के लिए ${intendedUse} के व्यावहारिक विकल्प समझाएं`} disabled={!district || !area || Number(area) <= 0} />
+    </div>
+    {result && <div className="space-y-4"><div className="bg-lime-50 border border-lime-200 rounded-2xl p-4 text-sm text-lime-950"><span className="font-extrabold bg-amber-200 px-2 py-1 rounded-full text-amber-950">DEMO DATA</span><p className="mt-3">{result.soil_impact}</p><p className="mt-2">क्षेत्र: {result.inputs.area} {result.inputs.area_unit === 'acre' ? 'एकड़' : 'हेक्टेयर'} · आंतरिक गणना: {result.inputs.area_hectares} हेक्टेयर</p><p className="mt-2 text-gray-700">{result.message}</p></div><div className="bg-white rounded-2xl border border-gray-200 p-5"><h3 className="text-lg font-extrabold text-ramu-dark">उपयुक्त प्रबंधन विकल्प</h3><ul className="mt-3 list-disc pl-5 text-sm text-gray-700 space-y-1">{result.options.map(option => <li key={option}>{option}</li>)}</ul></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{result.matches.map(item => <div key={item.id} className="bg-white rounded-2xl border border-gray-200 p-5 space-y-2"><span className="inline-block text-xs font-extrabold bg-amber-200 text-amber-950 px-2 py-1 rounded-full">DEMO DATA</span><h3 className="font-extrabold text-ramu-dark">{item.name}</h3><p className="text-sm text-gray-600">{item.location} · {item.category === 'biomass_buyer' ? 'बायोमास खरीदार' : item.category === 'machinery_provider' ? 'मशीनरी/सेवा' : item.category === 'processing_unit' ? 'प्रसंस्करण इकाई' : 'कस्टम हायरिंग'}</p><p className="text-sm text-gray-700">{item.match_reason}</p><p className="text-sm text-gray-700">अवशेष: {item.supported_residue_types.join(', ')}</p><p className="text-sm font-bold text-ramu-dark">{item.price}</p><p className="text-sm">📞 {item.contact}</p></div>)}</div>{result.matches.length === 0 && <p className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-900">इस चयन के लिए कोई demo match नहीं मिला।</p>}<button type="button" onClick={() => onAskChat(`${district} में ${residueType} के लिए ${intendedUse} विकल्प समझाएं`)} className="text-sm font-bold text-lime-800">और जानकारी चाहिए? RAMU से चैट में पूछें।</button></div>}
+  </div>
+}
+
 export function MarketplacePage({ apiBase, onBack }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(false)
   const [category, setCategory] = useState('')
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     fetch(`${apiBase}/api/v1/marketplace`)
       .then(r => (r.ok ? r.json() : Promise.reject(new Error('bad status'))))
-      .then(setData)
+      .then(value => { setData(value); setError(false) })
       .catch(() => setError(true))
-  }, [apiBase])
+  }, [apiBase, retry])
 
   const items = (data?.items || []).filter(i => !category || i.category === category)
 
@@ -593,9 +803,10 @@ export function MarketplacePage({ apiBase, onBack }) {
       />
 
       {error && (
-        <p className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-sm font-semibold text-amber-900">
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-sm font-semibold text-amber-900">
           निर्देशिका अभी लोड नहीं हो सकी। कृपया कुछ देर बाद फिर कोशिश करें।
-        </p>
+          <button type="button" onClick={() => { setError(false); setRetry(value => value + 1) }} className="mt-3 rounded-lg bg-white px-3 py-2 text-xs font-bold text-amber-900 border border-amber-200">फिर कोशिश करें</button>
+        </div>
       )}
 
       {data && (

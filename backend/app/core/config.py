@@ -16,11 +16,17 @@ PROJECT_ENV_FILE = PROJECT_ROOT / ".env"
 class Settings(BaseSettings):
     APP_ENV: str = "development"
     DATABASE_URL: str = "sqlite:///./db.sqlite3"
+    AUTO_CREATE_SCHEMA: bool = False
 
-    AI_PROVIDER: str
-    AI_API_BASE_URL: str
+    AI_PROVIDER: str = "openai-compatible"
+    AI_API_BASE_URL: str = "http://localhost:20128/v1"
     AI_API_KEY: str = ""
-    AI_MODEL_NAME: str
+    AI_MODEL_NAME: str = "auto/gemini"
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_API_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta"
+    AI_TEMPERATURE: float = 0.2
+    AI_TOP_P: float = 0.9
     AI_CLASSIFICATION_MAX_TOKENS: int = 120
     AI_RESPONSE_MAX_TOKENS: int = 700
     AI_REQUEST_TIMEOUT_SECONDS: float = 45.0
@@ -41,6 +47,7 @@ def get_settings():
             "AI_API_BASE_URL",
             "AI_MODEL_NAME",
             "AI_API_KEY",
+            "GEMINI_API_KEY",
         ):
             if name in os.environ and name in file_values and os.environ[name] != file_values[name]:
                 if name == "AI_API_KEY":

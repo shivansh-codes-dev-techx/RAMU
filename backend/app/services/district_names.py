@@ -66,6 +66,11 @@ _HINDI_TO_KEY.update({"कानपुर": "kanpurnagar", "लखीमपु�
 _HINDI_KEYS_LONGEST_FIRST = sorted(_HINDI_TO_KEY, key=len, reverse=True)
 
 
+def district_options() -> list[dict[str, str]]:
+    """The verified UP district list for UI/API consumers."""
+    return [{"english_name": english, "name": hindi} for english, hindi in _DISTRICTS]
+
+
 def key_from_text(value: Optional[str]) -> Optional[str]:
     """Key from a Hindi or English district name as typed by a farmer or stored in a profile."""
     if not value:

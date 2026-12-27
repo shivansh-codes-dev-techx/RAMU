@@ -1,0 +1,23 @@
+# Western Uttar Pradesh Wheat Candidate Dataset
+
+**Status:** INSUFFICIENT DATA / NOT READY FOR PRODUCTION
+
+This candidate dataset is isolated and contains only verified, non-quarantined sources. Given the lack of current, readable 2026-27 Western UP wheat advisories, the dataset is intentionally limited.
+
+```json
+[
+  {
+    "doc_id": "CSAUAT_Kanpur_Nagar_2026_Wheat_Variety_Ref",
+    "crop": "wheat",
+    "region": "CentralUP",
+    "advisory_period": "2026-12",
+    "source_status": "VERIFIED_CURRENT",
+    "source_authority": "CSAUAT Kanpur",
+    "title": "CSAUAT Kanpur Nagar Agricultural Advisory 2026",
+    "page": 2,
+    "text": "Recommended varieties of wheat to be sown late in irrigated condition: Malviya-234, U.P.-2338, K.-7903, K.-1902, K.-9533, ND-2643, H.P.-1744, N.W.-1014, U.P.-2425, D.B.W.-14, P.B.W.-524, N.W.-510, N.W.-1076."
+  }
+]
+```
+
+**Note:** No Western UP specific 2026-27 advisory (e.g., from SVPUAT Meerut) is included as none were found that meet the verification standards (accessible, readable, non-quarantined).

@@ -27,16 +27,23 @@ import {
   CropHealthLandingPage,
   MandiLandingPage,
   SoilLandingPage,
+  ResidueManagementPage,
   MarketplacePage,
 } from './components/FeaturePages'
 import { InChatCamera } from './components/InChatCamera'
+import {
+  buildChatRequest,
+  buildSessionRequest,
+  getRecoverableAuthFailure,
+  waitForChatSession,
+} from './sessionAuth'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
-const UP_DISTRICTS = [
-  'कानपुर', 'लखनऊ', 'मेरठ', 'बरेली', 'आगरा',
-  'वाराणसी', 'प्रयागराज', 'गोरखपुर', 'अलीगढ़', 'झांसी',
-]
+const UP_STATE = 'उत्तर प्रदेश'
+const SOIL_OPTIONS = ['दोमट मिट्टी', 'बलुई मिट्टी', 'चिकनी मिट्टी', 'काली मिट्टी', 'लाल मिट्टी', 'जलोढ़ मिट्टी', 'अन्य / पता नहीं']
+const IRRIGATION_OPTIONS = ['वर्षा आधारित', 'नहर', 'ट्यूबवेल', 'बोरवेल', 'कुआँ', 'ड्रिप सिंचाई', 'स्प्रिंकलर', 'अन्य']
+const CROP_OPTIONS = ['गेहूँ', 'धान', 'गन्ना', 'आलू', 'सरसों', 'मक्का', 'दलहन', 'सब्जियाँ', 'चना']
 
 const SOIL_TYPES = ['दोमट', 'बलुई दोमट', 'चिकनी', 'काली', 'ऊसर']
 
@@ -50,25 +57,113 @@ const QUICK_QUESTIONS = [
   { id: 'soil', label: '🌱 पराली और मिट्टी की देखभाल', query: 'गेहूँ और धान के अवशेष प्रबंधन व मिट्टी स्वास्थ्य के उपाय बताएं' },
 ]
 
+const readableApiError = (data, fallback = 'कृपया फिर कोशिश करें।') => {
+  const detail = data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map(item => typeof item === 'string' ? item : item?.msg)
+      .filter(Boolean)
+    if (messages.length) return messages.join(' ')
+  }
+  if (detail && typeof detail === 'object' && typeof detail.msg === 'string') return detail.msg
+  return fallback
+}
+
+function RamuAboutPresentation({ onClose }) {
+  const steps = [
+    ['01', 'आप सवाल पूछते हैं', 'टाइप करके, बोलकर या फसल की फोटो भेजकर।', '✦'],
+    ['02', 'RAMU सवाल समझता है', 'आपके सवाल और उपलब्ध किसान संदर्भ को सुरक्षित तरीके से तैयार करता है।', '⌁'],
+    ['03', 'Gemini जवाब बनाता है', 'कृषि सवाल के लिए सरल और उपयोगी उत्तर तैयार होता है।', '✺'],
+    ['04', 'जवाब आपके सामने आता है', 'हिंदी में पढ़ें, सुनें और जरूरत हो तो फिर से पूछें।', '↗'],
+  ]
+
+  return (
+    <div className="ramu-about-backdrop fixed inset-0 z-[80] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="ramu-about-title">
+      <div className="ramu-about-modal w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white shadow-2xl">
+        <div className="ramu-about-hero relative overflow-hidden rounded-t-3xl bg-ramu-dark px-6 py-7 text-white sm:px-10 sm:py-9">
+          <button type="button" onClick={onClose} className="absolute right-4 top-4 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white/15 text-xl hover:bg-white/25" aria-label="प्रस्तुति बंद करें">×</button>
+          <div className="relative z-10 max-w-2xl">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="ramu-about-r-mark">R</div>
+              <span className="rounded-full border border-amber-300/40 bg-amber-300/15 px-3 py-1 text-xs font-bold text-amber-200">RAMU · किसान मित्र</span>
+            </div>
+            <p className="text-sm font-bold tracking-wide text-emerald-200">Regional Agricultural Mitra for You</p>
+            <h2 id="ramu-about-title" className="mt-2 text-3xl font-extrabold sm:text-4xl">RAMU कैसे काम करता है?</h2>
+            <p className="mt-3 max-w-xl text-sm leading-7 text-emerald-50 sm:text-base">आपका सवाल खेत से निकलकर सरल, समझने योग्य कृषि सहायता में बदलता है।</p>
+          </div>
+        </div>
+        <div className="p-5 sm:p-8">
+          <div className="ramu-workflow-grid">
+            {steps.map(([number, title, description, symbol], index) => (
+              <div className="ramu-workflow-step" style={{ '--step-delay': `${index * 120}ms` }} key={number}>
+                <div className="ramu-workflow-symbol" aria-hidden="true">{symbol}</div>
+                <span className="text-xs font-extrabold tracking-widest text-ramu-accent">{number}</span>
+                <h3 className="mt-1 text-lg font-extrabold text-ramu-dark">{title}</h3>
+                <p className="mt-1 text-sm leading-6 text-gray-600">{description}</p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5">
+            <h3 className="text-lg font-extrabold text-ramu-dark">RAMU के AI एजेंट</h3>
+            <p className="mt-1 text-sm text-gray-600">ये एजेंट अपने-अपने कृषि modules के अंदर काम करते हैं। यहाँ केवल उनका उपयोग बताया गया है।</p>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {[
+                ['🌾', 'Crop Planning Agent', 'फसल योजना, बुवाई का समय और उपयुक्त किस्म की जानकारी।'],
+                ['🌦️', 'Weather & Water Agent', 'मौसम, वर्षा और फसल की अवस्था के आधार पर सिंचाई सलाह।'],
+                ['♻️', 'Sustainable Farming Agent', 'पराली प्रबंधन, compost और residue को उपयोगी संसाधन बनाने के विकल्प।'],
+              ].map(([icon, title, description]) => (
+                <div key={title} className="rounded-xl border border-emerald-200 bg-white px-3 py-3">
+                  <div className="text-xl" aria-hidden="true">{icon}</div>
+                  <h4 className="mt-1 text-sm font-extrabold text-ramu-dark">{title}</h4>
+                  <p className="mt-1 text-xs leading-5 text-gray-600">{description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
+            <div className="flex items-start gap-3">
+              <span className="text-2xl" aria-hidden="true">🌾</span>
+              <div>
+                <h3 className="font-extrabold text-amber-950">हमारा खास फोकस: पराली प्रबंधन</h3>
+                <p className="mt-1 text-sm leading-6 text-amber-900">RAMU किसानों को अवशेष जलाने के बजाय खेत में उपयोग, कम्पोस्ट और सुरक्षित संसाधन विकल्प समझने में मदद करता है।</p>
+              </div>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} className="mt-6 w-full rounded-2xl bg-ramu-accent px-5 py-3.5 font-extrabold text-white transition hover:bg-ramu-dark">RAMU आज़माएँ →</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function App() {
-  const [health, setHealth] = useState({ status: 'loading...' })
+  const [authState, setAuthState] = useState('loading')
+  const [authMode, setAuthMode] = useState('login')
+  const [authError, setAuthError] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authForm, setAuthForm] = useState({ name: '', mobile_number: '', pin: '', confirm_pin: '', state: UP_STATE, district: '', village: '', land_area: '', land_unit: 'एकड़', soil_type: '', irrigation_available: [], primary_crops: [], current_crops: '', sowing_date: '' })
+  const [showAbout, setShowAbout] = useState(false)
+  const [districtOptions, setDistrictOptions] = useState([])
+  const [districtSearch, setDistrictSearch] = useState('')
+  const [account, setAccount] = useState(null)
+  const [recoveryCode, setRecoveryCode] = useState('')
   const [activePage, setActivePage] = useState('home')
   const [chatOpen, setChatOpen] = useState(false)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [chatLoading, setChatLoading] = useState(false)
   const [historyState, setHistoryState] = useState(
-    () => (localStorage.getItem('ramu_session_id') && localStorage.getItem('ramu_session_token') ? 'loading' : 'idle')
+    () => (localStorage.getItem('ramu_session_id') ? 'loading' : 'idle')
   ) // idle | loading | error
   const [historyRetry, setHistoryRetry] = useState(0)
   const [sessionId, setSessionId] = useState(() => localStorage.getItem('ramu_session_id') || '')
   const [sessionToken, setSessionToken] = useState(() => localStorage.getItem('ramu_session_token') || '')
   const [profileOpen, setProfileOpen] = useState(false)
-  const [profileExists, setProfileExists] = useState(false)
   const [profileSaving, setProfileSaving] = useState(false)
   const [profileFeedback, setProfileFeedback] = useState('')
   const [profile, setProfile] = useState({
-    name: '', state: 'उत्तर प्रदेश', district: '', village: '', land_area: '',
+    name: '', state: UP_STATE, district: '', village: '', land_area: '',
     land_unit: 'bigha', soil_type: '', irrigation_available: '', water_source: '',
     primary_crops: [], current_season: '', current_crops: [],
     previous_cropping_history: [], preferred_language: 'hi', preferences: {}, notes: '',
@@ -88,6 +183,19 @@ function App() {
   const [cameraOpen, setCameraOpen] = useState(false)
   const [cameraSuggested, setCameraSuggested] = useState(false)
   const [showDistrictBar, setShowDistrictBar] = useState(false)
+  const [districtOpen, setDistrictOpen] = useState(false)
+  const [profileDistrictOpen, setProfileDistrictOpen] = useState(false)
+  const [profileDistrictSearch, setProfileDistrictSearch] = useState('')
+
+  const districtNames = districtOptions.map(option => option.name)
+  const filteredDistrictOptions = districtOptions.filter(option => {
+    const query = districtSearch.trim().toLocaleLowerCase('hi')
+    return !query || `${option.name} ${option.english_name}`.toLocaleLowerCase('hi').includes(query)
+  })
+  const filteredProfileDistrictOptions = districtOptions.filter(option => {
+    const query = profileDistrictSearch.trim().toLocaleLowerCase('hi')
+    return !query || `${option.name} ${option.english_name}`.toLocaleLowerCase('hi').includes(query)
+  })
 
   const recognitionRef = useRef(null)
   const fileInputRef = useRef(null)
@@ -97,44 +205,226 @@ function App() {
   const isSubmittingRef = useRef(false)
   const historyRestoredRef = useRef('')
   const resumeTimerRef = useRef(null)
+  const districtSelectorRef = useRef(null)
+  const districtSearchRef = useRef(null)
+  const profileDistrictSelectorRef = useRef(null)
+  const profileDistrictSearchRef = useRef(null)
+  const sessionIdRef = useRef(sessionId)
+  const sessionTokenRef = useRef(sessionToken)
+  const sessionInitRef = useRef(null)
 
-  const createSession = () => {
-    fetch(`${API_BASE}/api/v1/sessions`, { method: 'POST' })
+  const createSession = (accountSession = false) => {
+    if (sessionInitRef.current) return sessionInitRef.current
+    const request = buildSessionRequest(API_BASE)
+    const pending = fetch(request.url, request.options)
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (data?.session_id && data?.session_token) {
           historyRestoredRef.current = data.session_id // brand-new session: nothing to restore
+          sessionIdRef.current = data.session_id
           setSessionId(data.session_id)
-          setSessionToken(data.session_token)
           localStorage.setItem('ramu_session_id', data.session_id)
-          localStorage.setItem('ramu_session_token', data.session_token)
+          if (accountSession) {
+            // Account ownership remains in the HTTP-only ramu_auth cookie.
+            // Keep the chat token in memory only as a recovery fallback.
+            sessionTokenRef.current = data.session_token
+            setSessionToken(data.session_token)
+            localStorage.removeItem('ramu_session_token')
+          } else {
+            sessionTokenRef.current = data.session_token
+            setSessionToken(data.session_token)
+            localStorage.setItem('ramu_session_token', data.session_token)
+          }
+          return { sessionId: data.session_id, sessionToken: data.session_token }
         }
+        return null
       })
-      .catch(() => {})
+      .catch(() => null)
+    sessionInitRef.current = pending
+    pending.then(() => {
+      if (sessionInitRef.current === pending) sessionInitRef.current = null
+    })
+    return pending
+  }
+
+  const ensureChatSession = () => waitForChatSession({
+    currentSession: {
+      sessionId: sessionIdRef.current,
+      sessionToken: sessionTokenRef.current,
+    },
+    pendingSession: sessionInitRef.current,
+    createSession: () => createSession(authState === 'authenticated'),
+  })
+
+  const csrfToken = () => document.cookie.split('; ').find(v => v.startsWith('ramu_csrf='))?.split('=')[1] || ''
+
+  const applySavedProfile = saved => {
+    if (!saved) return
+    setProfile(prev => ({
+      ...prev,
+      ...saved,
+      state: saved.state || prev.state || UP_STATE,
+      land_area: saved.land_area ?? prev.land_area ?? '',
+      land_unit: saved.land_unit || prev.land_unit || 'bigha',
+      primary_crops: Array.isArray(saved.primary_crops) ? saved.primary_crops : (prev.primary_crops || []),
+      current_crops: Array.isArray(saved.current_crops) ? saved.current_crops : (prev.current_crops || []),
+    }))
+  }
+
+  const refreshAuthenticatedProfile = async () => {
+    const response = await fetch(`${API_BASE}/api/v1/profile`, { credentials: 'include' })
+    if (!response.ok) throw new Error('profile unavailable')
+    const saved = await response.json()
+    applySavedProfile(saved)
+    return saved
+  }
+
+  const restoreAuthenticatedUser = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/auth/me`, { credentials: 'include' })
+      if (!response.ok) {
+        const csrfCookiePresent = document.cookie.split('; ').some(value => value.startsWith('ramu_csrf='))
+        if ((response.status === 401 || response.status === 403) && csrfCookiePresent) {
+          setAuthError('लॉगिन सत्र समाप्त हो गया है। कृपया फिर से लॉगिन करें।')
+        }
+        throw new Error('unauthenticated')
+      }
+      const data = await response.json()
+      setAccount(data.account)
+      await refreshAuthenticatedProfile()
+      setAuthState('authenticated')
+      return data.account
+    } catch {
+      setAuthState('unauthenticated')
+      return null
+    }
+  }
+
+  useEffect(() => { restoreAuthenticatedUser() }, [])
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/v1/locations/districts`)
+      .then(response => (response.ok ? response.json() : Promise.reject(new Error('districts unavailable'))))
+      .then(data => setDistrictOptions(Array.isArray(data.districts) ? data.districts : []))
+      .catch(() => setDistrictOptions([]))
+  }, [])
+
+  useEffect(() => {
+    if (!districtOpen) return undefined
+    const closeOnOutsideClick = event => {
+      if (!districtSelectorRef.current?.contains(event.target)) setDistrictOpen(false)
+    }
+    const closeOnEscape = event => {
+      if (event.key === 'Escape') setDistrictOpen(false)
+    }
+    document.addEventListener('mousedown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    requestAnimationFrame(() => districtSearchRef.current?.focus())
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [districtOpen])
+
+  useEffect(() => {
+    if (!profileDistrictOpen) return undefined
+    const closeOnOutsideClick = event => {
+      if (!profileDistrictSelectorRef.current?.contains(event.target)) setProfileDistrictOpen(false)
+    }
+    const closeOnEscape = event => {
+      if (event.key === 'Escape') setProfileDistrictOpen(false)
+    }
+    document.addEventListener('mousedown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    requestAnimationFrame(() => profileDistrictSearchRef.current?.focus())
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [profileDistrictOpen])
+
+  const submitAuth = async (event) => {
+    event.preventDefault()
+    setAuthError('')
+    let authEstablished = false
+    if (authForm.mobile_number.replace(/\D/g, '').length < 10) return setAuthError('कृपया सही 10 अंकों का मोबाइल नंबर भरें।')
+    if (!/^\d{6}$/.test(authForm.pin)) return setAuthError('PIN 6 अंकों का होना चाहिए।')
+    if (authMode === 'register' && authForm.pin !== authForm.confirm_pin) return setAuthError('दोनों PIN एक जैसे होने चाहिए।')
+    setAuthBusy(true)
+    try {
+      const endpoint = authMode === 'register' ? '/api/v1/auth/register' : '/api/v1/auth/login'
+      const payload = authMode === 'register'
+        ? { name: authForm.name, mobile_number: authForm.mobile_number, pin: authForm.pin, confirm_pin: authForm.confirm_pin }
+        : { mobile_number: authForm.mobile_number, pin: authForm.pin }
+      if (authMode === 'register' && !authForm.name.trim()) throw new Error('कृपया अपना नाम भरें।')
+      const response = await fetch(`${API_BASE}${endpoint}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(readableApiError(data, 'लॉगिन नहीं हो पाया।'))
+      setAccount(data.account)
+      authEstablished = true
+      if (data.recovery_code) setRecoveryCode(data.recovery_code)
+      setAuthState('authenticated')
+      await createSession(true)
+      if (authMode === 'register') {
+        const profilePayload = { name: authForm.name, state: UP_STATE, district: authForm.district || null, village: authForm.village || null, land_area: authForm.land_area ? Number(authForm.land_area) : null, land_unit: authForm.land_unit, soil_type: authForm.soil_type || null, irrigation_available: authForm.irrigation_available.join(', '), primary_crops: authForm.primary_crops, current_crops: authForm.current_crops.split(',').map(v => v.trim()).filter(Boolean), preferred_language: 'hi' }
+        const profileResponse = await fetch(`${API_BASE}/api/v1/profile`, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() }, body: JSON.stringify(profilePayload) })
+        if (!profileResponse.ok) {
+          const profileError = await profileResponse.json().catch(() => ({}))
+          throw new Error(readableApiError(profileError, 'खेत की जानकारी सुरक्षित नहीं हो सकी। कृपया फिर लॉगिन करके प्रोफ़ाइल पूरा करें।'))
+        }
+        const savedProfile = await profileResponse.json()
+        setProfile(prev => ({ ...prev, ...savedProfile, land_area: savedProfile.land_area ?? '', primary_crops: savedProfile.primary_crops || [], current_crops: savedProfile.current_crops || [] }))
+      }
+    } catch (error) {
+      const message = error.message || 'कृपया फिर कोशिश करें।'
+      setAuthError(message)
+      // The account cookie may already be valid even if the optional profile
+      // save or chat-session setup failed. Keep the farmer logged in so they
+      // can continue to the dashboard and complete the profile from मेरा खेत.
+      if (!authEstablished) setAuthState('unauthenticated')
+      else setProfileFeedback(message)
+    } finally { setAuthBusy(false) }
+  }
+
+  const logout = async () => {
+    await fetch(`${API_BASE}/api/v1/auth/logout`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': csrfToken() } }).catch(() => {})
+    localStorage.removeItem('ramu_session_id'); localStorage.removeItem('ramu_session_token')
+    sessionIdRef.current = ''; sessionTokenRef.current = ''
+    setSessionId(''); setSessionToken(''); setAccount(null); setMessages([]); setAuthState('unauthenticated')
   }
 
   useEffect(() => {
-    if (!sessionId || !sessionToken) createSession()
-  }, [])
+    if (authState === 'authenticated' && !sessionId) createSession(true)
+  }, [authState])
 
   // Restore the stored conversation once per session (reload / revisit).
   useEffect(() => {
-    if (!sessionId || !sessionToken || historyRestoredRef.current === sessionId) return
+    if (!sessionId || (authState !== 'authenticated' && !sessionToken) || historyRestoredRef.current === sessionId) return
     historyRestoredRef.current = sessionId
     setHistoryState('loading')
     fetch(`${API_BASE}/api/v1/chat/history/${sessionId}`, {
-      headers: { 'X-Session-Token': sessionToken },
+      credentials: 'include',
+      ...(sessionToken ? { headers: { 'X-Session-Token': sessionToken } } : {}),
     })
       .then(res => {
         if (res.status === 401 || res.status === 403) {
-          // Session was deleted or is no longer valid: start a fresh one.
+          // A chat-history session can expire or lose ownership independently
+          // of the account cookie. Keep the farmer logged in and replace only
+          // the chat session instead of sending them back to the login screen.
           localStorage.removeItem('ramu_session_id')
           localStorage.removeItem('ramu_session_token')
+          historyRestoredRef.current = ''
+          sessionIdRef.current = ''
+          sessionTokenRef.current = ''
           setSessionId('')
           setSessionToken('')
           setMessages([])
           setHistoryState('idle')
-          createSession()
+          if (authState === 'authenticated') {
+            createSession(true)
+          } else {
+            createSession(false)
+          }
           return null
         }
         if (!res.ok) throw new Error('history_failed')
@@ -150,17 +440,12 @@ function App() {
         setHistoryState('idle')
       })
       .catch(() => setHistoryState('error'))
-  }, [sessionId, sessionToken, historyRetry])
+  }, [sessionId, sessionToken, authState, historyRetry])
 
   useEffect(() => {
-    fetch(`${API_BASE}/health`)
-      .then(res => res.json())
-      .then(data => setHealth(data))
-      .catch(err => setHealth({ status: 'offline', error: err.message }))
-  }, [])
-
-  useEffect(() => {
-    if (!sessionId || !sessionToken) return
+    // Account sessions already load the authoritative profile from /profile.
+    // Do not let the legacy session-profile endpoint overwrite it with stale data.
+    if (authState === 'authenticated' || !sessionId || !sessionToken) return
     fetch(`${API_BASE}/api/v1/profiles/${sessionId}`, {
       headers: { 'X-Session-Token': sessionToken },
     })
@@ -174,11 +459,10 @@ function App() {
             primary_crops: data.primary_crops || [],
             current_crops: data.current_crops || [],
           })
-          setProfileExists(true)
         }
       })
       .catch(() => {})
-  }, [sessionId, sessionToken])
+  }, [sessionId, sessionToken, authState])
 
   useEffect(() => {
     localStorage.setItem('ramu_voice_autoplay', String(voiceAutoPlay))
@@ -229,8 +513,13 @@ function App() {
         if (item.kind === 'mandi_status_unknown') {
           return `मंडी बाहरी स्रोत: ${item.name}${item.date ? `, तिथि ${item.date}` : ''} (लाइव/कैश स्थिति उपलब्ध नहीं)`
         }
-        if (item.kind === 'weather_status_unknown') {
-          return `मौसम बाहरी स्रोत: ${item.name}${item.date ? `, समय ${item.date}` : ''} (लाइव/कैश स्थिति उपलब्ध नहीं)`
+        if (item.kind === 'weather') {
+          const freshness = item.freshness === 'cached'
+            ? 'कैश'
+            : item.source_type === 'live'
+              ? 'लाइव'
+              : 'उपलब्धता अज्ञात'
+          return `मौसम स्रोत: ${item.name}${item.date ? `, अपडेट ${item.date}` : ''} (${freshness})`
         }
         return item.name || 'उपलब्ध स्रोत'
       })
@@ -382,21 +671,24 @@ function App() {
         ? profile.current_crops
         : String(profile.current_crops).split(',').map(v => v.trim()).filter(Boolean),
     }
-    const method = profileExists ? 'PUT' : 'POST'
-    const url = `${API_BASE}/api/v1/profiles/${sessionId}`
+    const safePayload = Object.fromEntries(
+      Object.entries(payload).filter(([, value]) => value !== null && value !== '' && !(Array.isArray(value) && value.length === 0))
+    )
     try {
-      const response = await fetch(url, {
-        method,
+      const response = await fetch(`${API_BASE}/api/v1/profile`, {
+        method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Session-Token': sessionToken,
+          'X-CSRF-Token': csrfToken(),
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(safePayload),
       })
       if (!response.ok) {
         throw new Error('प्रोफ़ाइल सहेजी नहीं जा सकी।')
       }
-      setProfileExists(true)
+      const savedProfile = await response.json()
+      applySavedProfile(savedProfile)
       setProfileFeedback('आपकी खेती की जानकारी सुरक्षित सहेजी गई!')
     } catch {
       setProfileFeedback('सहेजने में समस्या आई। कृपया फिर प्रयास करें।')
@@ -416,18 +708,6 @@ function App() {
     })
   }
 
-  const missingProfileFields = [
-    ['district', 'जिला'],
-    ['village', 'गाँव'],
-    ['soil_type', 'मिट्टी का प्रकार'],
-    ['irrigation_available', 'सिंचाई'],
-    ['primary_crops', 'मुख्य फसलें'],
-  ].filter(([key]) => {
-    const value = profile[key]
-    return Array.isArray(value) ? value.length === 0 : !value
-  })
-  const completedCount = 5 - missingProfileFields.length
-
   const sendMessage = async (overrideMessage = null) => {
     const textToSend = (overrideMessage !== null ? overrideMessage : input).trim()
     if (!textToSend || chatLoading || historyState === 'loading' || isSubmittingRef.current) return
@@ -440,22 +720,30 @@ function App() {
     setShowDistrictBar(false)
 
     try {
+      const resolvedSession = await ensureChatSession()
+      if (!resolvedSession?.sessionId) throw new Error('चैट सत्र तैयार नहीं हो सका। कृपया फिर प्रयास करें।')
       const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 45000)
-      const response = await fetch(`${API_BASE}/api/v1/chat`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Session-Token': sessionToken,
-        },
-        body: JSON.stringify({ message: textToSend, session_id: sessionId }),
+      const timeout = setTimeout(() => controller.abort(), 55000)
+      const request = buildChatRequest({
+        apiBase: API_BASE,
+        message: textToSend,
+        sessionId: resolvedSession.sessionId,
+        sessionToken: resolvedSession.sessionToken || '',
         signal: controller.signal,
       })
+      const response = await fetch(request.url, request.options)
       clearTimeout(timeout)
       const raw = await response.text()
       let data = {}
       try { data = raw ? JSON.parse(raw) : {} } catch { data = { detail: 'सर्वर से मान्य उत्तर नहीं मिला।' } }
-      if (!response.ok) throw new Error(data.detail || data.response || 'सर्वर ने अनुरोध स्वीकार नहीं किया।')
+      if (!response.ok) {
+        const authFailure = getRecoverableAuthFailure(response.status, authState === 'authenticated')
+        if (authFailure) {
+          if (authFailure.authState) setAuthState(authFailure.authState)
+          setAuthError(authFailure.message)
+        }
+        throw new Error(authFailure?.message || data.detail || data.response || 'सर्वर ने अनुरोध स्वीकार नहीं किया।')
+      }
 
       if (data.session_id && !sessionId) {
         setSessionId(data.session_id)
@@ -542,7 +830,7 @@ function App() {
     try {
       const response = await fetch(`${API_BASE}/api/v1/chat/image`, {
         method: 'POST',
-        headers: { 'X-Session-Token': sessionToken },
+        headers: sessionToken ? { 'X-Session-Token': sessionToken } : {},
         body: form,
       })
       const data = await response.json()
@@ -644,6 +932,17 @@ function App() {
       onClick: () => setActivePage('soil'),
     },
     {
+      id: 'residue',
+      title: 'पराली और अवशेष प्रबंधन',
+      subtitle: 'अवशेष जलाने के बजाय मशीनरी, खरीदार और कम्पोस्ट विकल्प खोजें',
+      icon: SoilSproutIcon,
+      accentBg: 'bg-lime-50 border-lime-300 hover:border-lime-500',
+      iconBg: 'bg-lime-100 text-lime-800',
+      btnText: 'पेज खोलें',
+      btnStyle: 'bg-lime-700 text-white hover:bg-lime-800',
+      onClick: () => setActivePage('residue'),
+    },
+    {
       id: 'marketplace',
       title: 'कृषि सेवा निर्देशिका',
       subtitle: 'KVK, किसान कॉल सेंटर, मृदा जाँच व सरकारी योजनाएँ',
@@ -656,72 +955,113 @@ function App() {
     },
   ]
 
-  const isBackendOnline = health.status === 'ok'
+  if (authState === 'loading') {
+    return <div className="min-h-screen bg-ramu-bg flex items-center justify-center text-ramu-dark font-bold">रामू तैयार हो रहा है…</div>
+  }
+
+  if (authState !== 'authenticated') {
+    return (
+      <div className="ramu-auth-shell min-h-screen bg-ramu-bg flex items-center justify-center px-4 py-8">
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-emerald-100 overflow-hidden">
+          <div className="bg-ramu-dark text-white px-6 py-7 text-center">
+            <div className="text-4xl mb-2">🌾</div>
+            <h1 className="text-2xl font-extrabold">रामू से जुड़ें</h1>
+            <p className="text-emerald-100 text-sm mt-1">आपकी खेती, आपकी जानकारी, आपकी सलाह</p>
+          </div>
+          <form onSubmit={submitAuth} className="p-5 sm:p-7 space-y-4">
+            <div className="flex rounded-xl bg-emerald-50 p-1">
+              <button type="button" onClick={() => { setAuthMode('login'); setAuthError('') }} className={`flex-1 py-2.5 rounded-lg font-bold ${authMode === 'login' ? 'bg-white text-ramu-dark shadow' : 'text-gray-600'}`}>लॉगिन</button>
+              <button type="button" onClick={() => { setAuthMode('register'); setAuthError('') }} className={`flex-1 py-2.5 rounded-lg font-bold ${authMode === 'register' ? 'bg-white text-ramu-dark shadow' : 'text-gray-600'}`}>नया खाता</button>
+            </div>
+            {authMode === 'register' && <>
+              <label className="block text-sm font-bold text-ramu-text">किसान का नाम<input value={authForm.name} onChange={e => setAuthForm({ ...authForm, name: e.target.value })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="अपना नाम लिखें" /></label>
+              <label className="block text-sm font-bold text-ramu-text">राज्य<div className="mt-1 w-full rounded-xl border-2 border-gray-200 bg-gray-50 px-3 py-3 text-gray-700" aria-label="राज्य">{UP_STATE}</div></label>
+              <label className="block text-sm font-bold text-ramu-text">जिला<div ref={districtSelectorRef} className="relative mt-1">{districtOpen ? <div className="rounded-xl border-2 border-gray-200 bg-white"><input ref={districtSearchRef} value={districtSearch} onChange={event => { setDistrictSearch(event.target.value); setAuthForm({ ...authForm, district: '' }) }} className="w-full rounded-xl px-3 py-3 outline-none" placeholder="जिला खोजें" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="registration-district-options" /> <div id="registration-district-options" className="max-h-52 overflow-y-auto border-t border-gray-100 py-1" role="listbox">{filteredDistrictOptions.length > 0 ? filteredDistrictOptions.map(option => <button type="button" key={option.english_name} onMouseDown={event => event.preventDefault()} onClick={() => { setAuthForm({ ...authForm, state: UP_STATE, district: option.name }); setDistrictSearch(option.name); setDistrictOpen(false) }} className="block w-full px-3 py-2 text-left text-sm hover:bg-emerald-50" role="option">{option.name}</button>) : <p className="px-3 py-2 text-sm text-gray-500">कोई जिला नहीं मिला</p>}</div></div> : <button type="button" onClick={() => { setDistrictSearch(authForm.district || ''); setDistrictOpen(true) }} className="w-full rounded-xl border-2 border-gray-200 px-3 py-3 text-left font-normal text-gray-700">{authForm.district || 'जिला खोजें'}</button>}</div></label>
+              <label className="block text-sm font-bold text-ramu-text">गाँव (वैकल्पिक)<input value={authForm.village} onChange={e => setAuthForm({ ...authForm, village: e.target.value })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3" /></label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm font-bold text-ramu-text">कुल जमीन<input inputMode="decimal" value={authForm.land_area} onChange={e => setAuthForm({ ...authForm, land_area: e.target.value })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="वैकल्पिक" /></label>
+                <label className="block text-sm font-bold text-ramu-text">इकाई<select value={authForm.land_unit} onChange={e => setAuthForm({ ...authForm, land_unit: e.target.value })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option>एकड़</option><option>हेक्टेयर</option><option>बीघा</option></select></label>
+              </div>
+              <label className="block text-sm font-bold text-ramu-text">मिट्टी का प्रकार<select value={authForm.soil_type} onChange={e => setAuthForm({ ...authForm, soil_type: e.target.value })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">चुनें (वैकल्पिक)</option>{SOIL_OPTIONS.map(soil => <option key={soil}>{soil}</option>)}</select></label>
+              <div><p className="text-sm font-bold text-ramu-text mb-1">सिंचाई के साधन (एक से अधिक चुन सकते हैं)</p><div className="grid grid-cols-2 gap-2">{IRRIGATION_OPTIONS.map(option => <label key={option} className="flex items-center gap-2 rounded-lg bg-emerald-50 px-2 py-2 text-sm"><input type="checkbox" checked={authForm.irrigation_available.includes(option)} onChange={e => setAuthForm({ ...authForm, irrigation_available: e.target.checked ? [...authForm.irrigation_available, option] : authForm.irrigation_available.filter(v => v !== option) })} />{option}</label>)}</div></div>
+              <div><p className="text-sm font-bold text-ramu-text mb-1">मुख्य फसलें</p><div className="grid grid-cols-2 gap-2">{CROP_OPTIONS.map(crop => <label key={crop} className="flex items-center gap-2 rounded-lg bg-emerald-50 px-2 py-2 text-sm"><input type="checkbox" checked={authForm.primary_crops.includes(crop)} onChange={e => setAuthForm({ ...authForm, primary_crops: e.target.checked ? [...authForm.primary_crops, crop] : authForm.primary_crops.filter(v => v !== crop) })} />{crop}</label>)}</div></div>
+            </>}
+            <label className="block text-sm font-bold text-ramu-text">मोबाइल नंबर<input inputMode="numeric" value={authForm.mobile_number} onChange={e => setAuthForm({ ...authForm, mobile_number: e.target.value })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="10 अंकों का नंबर" /></label>
+            <label className="block text-sm font-bold text-ramu-text">6 अंकों का PIN<input inputMode="numeric" type="password" maxLength={6} value={authForm.pin} onChange={e => setAuthForm({ ...authForm, pin: e.target.value.replace(/\D/g, '').slice(0, 6) })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3 tracking-[0.3em]" /></label>
+            {authMode === 'register' && <label className="block text-sm font-bold text-ramu-text">PIN फिर लिखें<input inputMode="numeric" type="password" maxLength={6} value={authForm.confirm_pin} onChange={e => setAuthForm({ ...authForm, confirm_pin: e.target.value.replace(/\D/g, '').slice(0, 6) })} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3 tracking-[0.3em]" /></label>}
+            {authError && <div className="rounded-xl bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm font-semibold">{authError}</div>}
+            <button disabled={authBusy} className="w-full rounded-xl bg-ramu-accent hover:bg-ramu-dark text-white py-3.5 font-extrabold disabled:opacity-60">{authBusy ? 'कृपया प्रतीक्षा करें…' : authMode === 'login' ? 'लॉगिन करें' : 'खाता बनाएँ'}</button>
+            <p className="text-center text-xs text-gray-500">मोबाइल नंबर केवल आपके डेमो खाते की पहचान के लिए है।</p>
+          </form>
+          <div className="border-t border-emerald-100 bg-emerald-50/60 px-5 py-5 text-center sm:px-7">
+            <p className="text-sm font-bold text-ramu-dark">RAMU के बारे में जानना चाहते हैं?</p>
+            <button type="button" onClick={() => setShowAbout(true)} className="mt-2 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-ramu-accent/30 bg-white px-4 py-2.5 text-sm font-extrabold text-ramu-accent shadow-sm transition hover:-translate-y-0.5 hover:bg-emerald-50">
+              RAMU कैसे काम करता है? →
+            </button>
+          </div>
+          {recoveryCode && <div className="mx-5 mb-5 rounded-xl bg-amber-50 border border-amber-300 p-3 text-sm text-amber-950"><strong>Recovery code:</strong> {recoveryCode}<br />इसे सुरक्षित जगह लिख लें।</div>}
+        </div>
+        {showAbout && <RamuAboutPresentation onClose={() => setShowAbout(false)} />}
+      </div>
+    )
+  }
 
   return (
-    <div className="min-h-screen w-full bg-ramu-bg pb-24 sm:pb-10">
+    <div className="ramu-app-shell min-h-screen w-full bg-ramu-bg pb-24 sm:pb-10">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-ramu-dark text-white shadow-lg border-b border-white/10">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <header className="ramu-topbar sticky top-0 z-30 bg-ramu-dark text-white shadow-lg border-b border-white/10">
+        <div className="max-w-[1440px] w-full mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setActivePage('home')}
             className="flex items-center gap-3 text-left"
           >
-            <RamuEmblemIcon className="w-11 h-11 text-white shrink-0" />
+            <div className="ramu-brand-mark shrink-0" aria-hidden="true">R</div>
             <div>
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight leading-none">
                 रामू <span className="text-amber-300 font-bold text-base sm:text-lg">(RAMU)</span>
               </h1>
-              <p className="text-xs sm:text-sm text-emerald-100 mt-0.5">
-                उत्तर प्रदेश किसान मित्र
+              <p className="text-[0.65rem] sm:text-xs text-emerald-100 mt-1 tracking-wide">
+                Regional Agricultural Mitra for You
               </p>
             </div>
           </button>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs sm:text-sm font-semibold ${
-                isBackendOnline ? 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/40' : 'bg-red-500/30 text-red-100 border border-red-400/40'
-              }`}
-              title={`Backend status: ${health.status}`}
-            >
-              <span className={`w-2.5 h-2.5 rounded-full ${isBackendOnline ? 'bg-emerald-400' : 'bg-red-400'}`} />
-              <span className="hidden sm:inline">{isBackendOnline ? 'सेवा चालू है' : 'सेवा बंद है'}</span>
-              <span className="sm:hidden">{isBackendOnline ? 'चालू' : 'बंद'}</span>
-            </span>
-
+          <div className="ml-auto flex items-center gap-2 sm:gap-3">
+            <button type="button" onClick={() => setShowAbout(true)} className="hidden rounded-xl bg-white/10 px-3 py-2 text-xs font-bold transition hover:bg-white/20 sm:inline-flex">RAMU workflow</button>
             <button
               type="button"
-              onClick={() => { setProfileFeedback(''); setProfileOpen(true) }}
+              onClick={() => { setChatOpen(false); setProfileOpen(false); setActivePage('profile') }}
               className="relative inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 active:scale-95 transition px-3.5 py-2 rounded-xl text-sm font-semibold min-h-[44px]"
             >
               <FarmerIcon className="w-5 h-5 text-amber-300" />
               <span>मेरा खेत</span>
-              {missingProfileFields.length > 0 && (
-                <span className="bg-amber-400 text-ramu-dark text-xs font-extrabold px-1.5 py-0.5 rounded-full leading-none">
-                  {missingProfileFields.length}
-                </span>
-              )}
             </button>
+            <button type="button" onClick={logout} className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs sm:text-sm font-bold">लॉगआउट</button>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="max-w-5xl mx-auto px-4 pt-5 sm:pt-8 space-y-6">
+      <main className="max-w-[1440px] w-full mx-auto px-4 pt-5 sm:pt-8 space-y-6">
         {activePage === 'weather' && (
           <WeatherLandingPage
-            districts={UP_DISTRICTS}
+            districts={districtNames}
             profile={profile}
+            apiBase={API_BASE}
+            sessionId={sessionId}
+            sessionToken={sessionToken}
             onBack={() => setActivePage('home')}
             onAskChat={(prompt) => openChatWithAction({ quickPrompt: prompt })}
           />
         )}
         {activePage === 'planning' && (
           <CropPlanningLandingPage
-            districts={UP_DISTRICTS}
+            districts={districtNames}
             profile={profile}
+            apiBase={API_BASE}
+            sessionId={sessionId}
+            sessionToken={sessionToken}
             onBack={() => setActivePage('home')}
             onAskChat={(prompt) => openChatWithAction({ quickPrompt: prompt })}
           />
@@ -735,8 +1075,9 @@ function App() {
         )}
         {activePage === 'mandi' && (
           <MandiLandingPage
-            districts={UP_DISTRICTS}
+            districts={districtNames}
             profile={profile}
+            apiBase={API_BASE}
             onBack={() => setActivePage('home')}
             onAskChat={(prompt) => openChatWithAction({ quickPrompt: prompt })}
           />
@@ -751,11 +1092,60 @@ function App() {
             onAskChat={(prompt) => openChatWithAction({ quickPrompt: prompt })}
           />
         )}
+        {activePage === 'residue' && (
+          <ResidueManagementPage apiBase={API_BASE} profile={profile} districts={districtNames} sessionId={sessionId} sessionToken={sessionToken} onBack={() => setActivePage('home')} onAskChat={(prompt) => openChatWithAction({ quickPrompt: prompt })} />
+        )}
+
+        {activePage === 'profile' && (
+          <section className="space-y-5" aria-labelledby="mera-khet-heading">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setActivePage('home')}
+                className="px-3 py-2 rounded-xl border border-gray-300 text-sm font-bold text-gray-700 hover:bg-white"
+              >
+                ← मुख्य पेज
+              </button>
+              <div>
+                <h2 id="mera-khet-heading" className="text-2xl sm:text-3xl font-extrabold text-ramu-dark">मेरा खेत</h2>
+                <p className="text-sm text-gray-600">आपकी किसान और खेती की जानकारी</p>
+              </div>
+            </div>
+            <div className="bg-white border border-emerald-100 rounded-2xl p-5 shadow-sm">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-100 text-ramu-accent flex items-center justify-center shrink-0">
+                    <FarmerIcon className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-lg font-extrabold text-ramu-dark">किसान प्रोफ़ाइल</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => { setProfileFeedback(''); try { await refreshAuthenticatedProfile() } catch { setProfileFeedback('प्रोफ़ाइल अभी लोड नहीं हो सकी।') } finally { setProfileOpen(true) } }}
+                  className="px-4 py-2.5 rounded-xl bg-ramu-accent hover:bg-ramu-dark text-white font-bold text-sm min-h-[44px]"
+                >
+                  प्रोफाइल संपादित करें
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">किसान का नाम</p><p className="font-bold text-ramu-dark mt-0.5">{profile.name || account?.name || 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">मोबाइल नंबर</p><p className="font-bold text-ramu-dark mt-0.5">{account?.mobile_number || 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">राज्य</p><p className="font-bold text-ramu-dark mt-0.5">{profile.state || account?.state || 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">जिला</p><p className="font-bold text-ramu-dark mt-0.5">{profile.district || account?.district || 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">गाँव</p><p className="font-bold text-ramu-dark mt-0.5">{profile.village || account?.village || 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">कुल जमीन</p><p className="font-bold text-ramu-dark mt-0.5">{profile.land_area !== null && profile.land_area !== '' && profile.land_area !== undefined ? `${profile.land_area} ${profile.land_unit || ''}`.trim() : 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">मिट्टी का प्रकार</p><p className="font-bold text-ramu-dark mt-0.5">{profile.soil_type || 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3"><p className="text-gray-500">सिंचाई के साधन</p><p className="font-bold text-ramu-dark mt-0.5">{profile.irrigation_available || 'उपलब्ध नहीं'}</p></div>
+                <div className="rounded-xl bg-ramu-bg p-3 sm:col-span-2 lg:col-span-1"><p className="text-gray-500">मुख्य फसलें</p><p className="font-bold text-ramu-dark mt-0.5">{Array.isArray(profile.primary_crops) && profile.primary_crops.length > 0 ? profile.primary_crops.join(', ') : 'उपलब्ध नहीं'}</p></div>
+              </div>
+            </div>
+          </section>
+        )}
 
         {activePage === 'home' && (
           <>
         {/* Voice-First Hero Action Card */}
-        <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-ramu-dark via-[#19593B] to-ramu-accent text-white p-5 sm:p-8 shadow-xl">
+        <section className="ramu-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-ramu-dark via-[#19593B] to-ramu-accent text-white p-5 sm:p-8 shadow-xl">
           <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
             <div className="space-y-2.5 max-w-xl">
               <div className="inline-flex items-center gap-2 bg-white/15 px-3 py-1 rounded-full text-xs sm:text-sm font-medium text-amber-200">
@@ -767,7 +1157,7 @@ function App() {
                 </span>
               </div>
               <h2 className="text-2xl sm:text-4xl font-extrabold leading-snug">
-                नमस्ते {profile.name ? `${profile.name} जी` : 'किसान भाई'}!
+                नमस्ते {profile.name || account?.name ? `${profile.name || account?.name} जी` : 'किसान भाई'}!
               </h2>
               <p className="text-sm sm:text-lg text-emerald-50 leading-relaxed">
                 टाइप करने की ज़रूरत नहीं — नीचे हरा या सुनहरा बटन दबाएँ और सीधे अपनी भाषा में खेती, मौसम, बीमारी या मंडी का हाल पूछें।
@@ -807,32 +1197,6 @@ function App() {
           </div>
         </section>
 
-        {/* Profile Prompt Banner if Incomplete */}
-        {missingProfileFields.length > 0 && (
-          <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-            <div className="flex items-start sm:items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center shrink-0">
-                <FarmerIcon className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="font-bold text-amber-950 text-base">
-                  अपने जिले और फसल की जानकारी जोड़ें ({completedCount}/5 पूर्ण)
-                </p>
-                <p className="text-sm text-amber-800">
-                  इससे रामू आपको आपके इलाके के अनुसार सही मौसम, बुवाई और मंडी सलाह देंगे।
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => { setProfileFeedback(''); setProfileOpen(true) }}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-5 py-3 rounded-xl text-sm shrink-0 min-h-[48px] active:scale-95 transition"
-            >
-              जानकारी भरें →
-            </button>
-          </div>
-        )}
-
         {/* 5 Big Interactive Service Cards */}
         <section aria-label="खेती सेवाएँ">
           <div className="flex items-center justify-between mb-3 px-1">
@@ -850,8 +1214,9 @@ function App() {
                   key={card.id}
                   type="button"
                   onClick={card.onClick}
-                  className={`text-left p-5 rounded-2xl border-2 transition-all shadow-sm hover:shadow-md active:scale-[0.99] flex flex-col justify-between gap-4 min-h-[168px] ${card.accentBg}`}
+                  className={`ramu-service-card text-left p-5 rounded-2xl border-2 transition-all shadow-sm hover:shadow-md active:scale-[0.99] flex flex-col justify-between gap-4 min-h-[168px] ${card.id === 'residue' ? 'ramu-core-card' : ''} ${card.accentBg}`}
                 >
+                  {card.id === 'residue' && <span className="ramu-core-badge">PS14 · मुख्य फोकस</span>}
                   <div className="flex items-start gap-4">
                     <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 shadow-xs ${card.iconBg}`}>
                       <IconComponent className="w-8 h-8" />
@@ -909,7 +1274,7 @@ function App() {
           type="button"
           onClick={() => { setChatOpen(false); setProfileOpen(false); setActivePage('home') }}
           className={`flex flex-col items-center justify-center py-2.5 gap-1 text-xs font-bold ${
-            !chatOpen && !profileOpen ? 'text-ramu-accent' : 'text-gray-600'
+            activePage === 'home' && !chatOpen && !profileOpen ? 'text-ramu-accent' : 'text-gray-600'
           }`}
         >
           <HomeIcon className="w-6 h-6" />
@@ -927,16 +1292,13 @@ function App() {
 
         <button
           type="button"
-          onClick={() => { setChatOpen(false); setProfileFeedback(''); setProfileOpen(true) }}
+          onClick={() => { setChatOpen(false); setProfileOpen(false); setActivePage('profile') }}
           className={`relative flex flex-col items-center justify-center py-2.5 gap-1 text-xs font-bold ${
-            profileOpen ? 'text-ramu-accent' : 'text-gray-600'
+            activePage === 'profile' ? 'text-ramu-accent' : 'text-gray-600'
           }`}
         >
           <FarmerIcon className="w-6 h-6" />
           <span>मेरा खेत</span>
-          {missingProfileFields.length > 0 && (
-            <span className="absolute top-1.5 right-6 w-2.5 h-2.5 rounded-full bg-amber-500" />
-          )}
         </button>
       </nav>
 
@@ -952,12 +1314,12 @@ function App() {
                 </div>
                 <div>
                   <h3 className="text-lg sm:text-xl font-extrabold">मेरा खेत व किसान प्रोफ़ाइल</h3>
-                  <p className="text-xs text-emerald-100">प्रगति: {completedCount}/5 मुख्य जानकारी भरी गई</p>
+                  <p className="text-xs text-emerald-100">अपनी खेती की जानकारी अपडेट करें</p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setProfileOpen(false)}
+                onClick={() => { setProfileDistrictOpen(false); setProfileOpen(false) }}
                 className="p-2 rounded-xl bg-white/15 hover:bg-white/25 min-w-[44px] min-h-[44px] flex items-center justify-center"
                 aria-label="प्रोफ़ाइल बंद करें"
               >
@@ -965,22 +1327,8 @@ function App() {
               </button>
             </div>
 
-            {/* Completeness Bar */}
-            <div className="h-2 bg-gray-200 shrink-0">
-              <div
-                className="h-full bg-ramu-accent transition-all duration-300"
-                style={{ width: `${(completedCount / 5) * 100}%` }}
-              />
-            </div>
-
             {/* Modal Body */}
             <div className="p-5 overflow-y-auto space-y-5 flex-1">
-              {missingProfileFields.length > 0 && (
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900">
-                  <strong>अपूर्ण जानकारी:</strong> {missingProfileFields.map(([, label]) => label).join(', ')}
-                </div>
-              )}
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-bold text-ramu-dark mb-1.5">आपका नाम</label>
@@ -993,40 +1341,57 @@ function App() {
                 </div>
                 <div>
                   <label className="block text-sm font-bold text-ramu-dark mb-1.5">राज्य</label>
-                  <input
-                    className="w-full border-2 border-gray-200 focus:border-ramu-accent rounded-xl p-3 text-base outline-none bg-gray-50"
-                    placeholder="उत्तर प्रदेश"
-                    value={profile.state || ''}
-                    onChange={e => setProfile({ ...profile, state: e.target.value })}
-                  />
+                  <div className="w-full border-2 border-gray-200 rounded-xl p-3 text-base bg-gray-50 text-gray-700">{profile.state || UP_STATE}</div>
                 </div>
               </div>
 
-              {/* District Quick Chips + Input */}
               <div>
-                <label className="block text-sm font-bold text-ramu-dark mb-1.5">जिला चुनें या लिखें</label>
-                <div className="flex flex-wrap gap-2 mb-2.5">
-                  {UP_DISTRICTS.map(dist => (
+                <label className="block text-sm font-bold text-ramu-dark mb-1.5">मोबाइल नंबर</label>
+                <div className="w-full border-2 border-gray-200 rounded-xl p-3 text-base bg-gray-50 text-gray-700">{account?.mobile_number || 'उपलब्ध नहीं'}</div>
+              </div>
+
+              {/* Searchable district selector */}
+              <div>
+                <label className="block text-sm font-bold text-ramu-dark mb-1.5">जिला</label>
+                <div ref={profileDistrictSelectorRef} className="relative">
+                  {profileDistrictOpen ? (
+                    <div className="rounded-xl border-2 border-gray-200 bg-white">
+                      <input
+                        ref={profileDistrictSearchRef}
+                        value={profileDistrictSearch}
+                        onChange={event => setProfileDistrictSearch(event.target.value)}
+                        className="w-full rounded-xl p-3 text-base outline-none"
+                        placeholder="जिला खोजें"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded="true"
+                        aria-controls="profile-district-options"
+                      />
+                      <div id="profile-district-options" className="max-h-52 overflow-y-auto border-t border-gray-100 py-1" role="listbox">
+                        {filteredProfileDistrictOptions.length > 0 ? filteredProfileDistrictOptions.map(option => (
+                          <button
+                            type="button"
+                            key={option.english_name}
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={() => { setProfile(prev => ({ ...prev, district: option.name })); setProfileDistrictSearch(option.name); setProfileDistrictOpen(false) }}
+                            className="block w-full px-3 py-2 text-left text-sm hover:bg-emerald-50"
+                            role="option"
+                          >
+                            {option.name}
+                          </button>
+                        )) : <p className="px-3 py-2 text-sm text-gray-500">कोई जिला नहीं मिला</p>}
+                      </div>
+                    </div>
+                  ) : (
                     <button
-                      key={dist}
                       type="button"
-                      onClick={() => setProfile({ ...profile, district: dist })}
-                      className={`px-3 py-1.5 rounded-full text-sm font-semibold border transition ${
-                        profile.district === dist
-                          ? 'bg-ramu-accent text-white border-ramu-accent'
-                          : 'bg-white text-gray-700 border-gray-300 hover:border-ramu-accent'
-                      }`}
+                      onClick={() => { setProfileDistrictSearch(profile.district || ''); setProfileDistrictOpen(true) }}
+                      className="w-full rounded-xl border-2 border-gray-200 px-3 py-3 text-left text-base font-normal text-gray-700"
                     >
-                      {dist}
+                      {profile.district || 'जिला खोजें'}
                     </button>
-                  ))}
+                  )}
                 </div>
-                <input
-                  className="w-full border-2 border-gray-200 focus:border-ramu-accent rounded-xl p-3 text-base outline-none"
-                  placeholder="अन्य जिला लिखें..."
-                  value={profile.district || ''}
-                  onChange={e => setProfile({ ...profile, district: e.target.value })}
-                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1192,7 +1557,7 @@ function App() {
             <div className="p-4 border-t bg-gray-50 flex items-center justify-end gap-3 shrink-0">
               <button
                 type="button"
-                onClick={() => setProfileOpen(false)}
+                onClick={() => { setProfileDistrictOpen(false); setProfileOpen(false) }}
                 className="px-5 py-3 rounded-xl border border-gray-300 font-bold text-gray-700 hover:bg-gray-100 min-h-[48px]"
               >
                 बंद करें
@@ -1212,10 +1577,10 @@ function App() {
 
       {/* Interactive Chat Modal */}
       {chatOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
-          <div className="bg-ramu-cream w-full sm:max-w-2xl h-full sm:h-[88vh] sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="ramu-chat-backdrop fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+          <div className="ramu-chat-window bg-ramu-cream w-full sm:max-w-2xl h-full sm:h-[88vh] sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
             {/* Chat Header */}
-            <div className="bg-ramu-dark text-white px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0">
+            <div className="ramu-chat-header bg-ramu-dark text-white px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
                 <RamuEmblemIcon className="w-10 h-10 text-white shrink-0" />
                 <div>
@@ -1237,7 +1602,7 @@ function App() {
 
             {/* Active Voice Mode Banner with Clear Stop Control */}
             {voiceModeActive && (
-              <div className="bg-amber-100 border-b border-amber-300 px-4 py-2 flex items-center justify-between gap-2 shrink-0">
+              <div className="ramu-voice-banner bg-amber-100 border-b border-amber-300 px-4 py-2 flex items-center justify-between gap-2 shrink-0">
                 <span className="text-xs sm:text-sm font-extrabold text-amber-950 flex items-center gap-2">
                   <span className={`w-2.5 h-2.5 rounded-full ${listening ? 'bg-red-600 animate-ping' : 'bg-ramu-accent'}`} />
                   {listening ? 'आवाज़ मोड चालू — बोलिए…' : speaking ? 'रामू बोल रहे हैं…' : 'आवाज़ मोड चालू है'}
@@ -1253,7 +1618,7 @@ function App() {
             )}
 
             {/* In-Chat All-Features Quick Switcher */}
-            <div className="bg-emerald-50 border-b border-emerald-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto shrink-0">
+            <div className="ramu-chat-quickbar bg-emerald-50 border-b border-emerald-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto shrink-0">
               {[
                 ['🌦️ मौसम', profile.district ? `${profile.district} का आज का मौसम बताएं` : '', !profile.district],
                 ['🌾 बुवाई', 'उत्तर प्रदेश में गेहूँ की बुवाई और किस्म बताएं', false],
@@ -1278,7 +1643,7 @@ function App() {
 
             {/* Optional District Quick-Picker Bar */}
             {showDistrictBar && (
-              <div className="bg-sky-50 border-b border-sky-200 px-4 py-2.5 shrink-0">
+              <div className="ramu-district-bar bg-sky-50 border-b border-sky-200 px-4 py-2.5 shrink-0">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-xs font-bold text-sky-900">अपना ज़िला दबाकर चुनें:</span>
                   <button
@@ -1290,7 +1655,7 @@ function App() {
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {UP_DISTRICTS.map(dist => (
+                  {districtNames.map(dist => (
                     <button
                       key={dist}
                       type="button"
@@ -1305,7 +1670,7 @@ function App() {
             )}
 
             {/* Messages Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="ramu-chat-messages flex-1 overflow-y-auto p-4 space-y-4">
               {historyState === 'loading' && messages.length === 0 && (
                 <div className="text-center text-sm font-semibold text-gray-500 py-6">
                   पिछली बातचीत लोड हो रही है…
@@ -1329,7 +1694,7 @@ function App() {
               )}
 
               {messages.length === 0 && historyState !== 'loading' && (
-                <div className="bg-white border border-emerald-200 rounded-2xl p-5 shadow-xs space-y-4">
+                <div className="ramu-chat-welcome bg-white border border-emerald-200 rounded-2xl p-5 shadow-xs space-y-4">
                   <div className="flex items-center gap-3">
                     <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-ramu-dark flex items-center justify-center shrink-0">
                       <WheatIcon className="w-7 h-7" />
@@ -1364,10 +1729,10 @@ function App() {
                   className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`p-4 rounded-2xl max-w-[88%] sm:max-w-[80%] text-base leading-relaxed shadow-xs whitespace-pre-line ${
+                    className={`ramu-message-bubble p-4 rounded-2xl max-w-[88%] sm:max-w-[80%] text-base leading-relaxed shadow-xs whitespace-pre-line ${
                       msg.sender === 'user'
-                        ? 'bg-ramu-dark text-white rounded-br-sm'
-                        : 'bg-white border border-gray-200 text-ramu-text rounded-bl-sm'
+                        ? 'ramu-message-user bg-ramu-dark text-white rounded-br-sm'
+                        : 'ramu-message-assistant bg-white border border-gray-200 text-ramu-text rounded-bl-sm'
                     }`}
                   >
                     {msg.image && (
@@ -1384,7 +1749,7 @@ function App() {
                         <button
                           type="button"
                           onClick={() => speakText(msg.text)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-ramu-accent font-bold text-sm border border-emerald-200 transition"
+                          className="ramu-speak-button inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-ramu-accent font-bold text-sm border border-emerald-200 transition"
                           aria-label="RAMU जवाब सुनें"
                         >
                           <SpeakerIcon className="w-4 h-4" />
@@ -1407,7 +1772,7 @@ function App() {
 
               {chatLoading && (
                 <div className="flex items-start">
-                  <div className="bg-white border border-gray-200 rounded-2xl rounded-bl-sm px-4 py-3 shadow-xs flex items-center gap-2 text-sm font-semibold text-gray-600">
+                  <div className="ramu-thinking bg-white border border-gray-200 rounded-2xl rounded-bl-sm px-4 py-3 shadow-xs flex items-center gap-2 text-sm font-semibold text-gray-600">
                     <span className="w-2.5 h-2.5 rounded-full bg-ramu-accent typing-dot-1" />
                     <span className="w-2.5 h-2.5 rounded-full bg-ramu-accent typing-dot-2" />
                     <span className="w-2.5 h-2.5 rounded-full bg-ramu-accent typing-dot-3" />
@@ -1509,7 +1874,7 @@ function App() {
             )}
 
             {/* Input & Big Action Buttons */}
-            <div className="p-3 sm:p-4 bg-white border-t border-gray-200 shrink-0 space-y-2">
+            <div className="ramu-composer p-3 sm:p-4 bg-white border-t border-gray-200 shrink-0 space-y-2">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1521,7 +1886,7 @@ function App() {
                       startListening()
                     }
                   }}
-                  className={`w-12 h-12 sm:w-13 sm:h-13 rounded-2xl text-white flex items-center justify-center shrink-0 transition ${
+                  className={`ramu-mic-button w-12 h-12 sm:w-13 sm:h-13 rounded-2xl text-white flex items-center justify-center shrink-0 transition ${
                     listening ? 'bg-red-600 animate-mic-pulse' : 'bg-ramu-dark hover:bg-ramu-accent'
                   }`}
                   aria-pressed={listening}
@@ -1556,7 +1921,7 @@ function App() {
                       sendMessage()
                     }
                   }}
-                  className="flex-1 min-w-0 border-2 border-gray-200 focus:border-ramu-accent rounded-2xl px-3.5 py-3 text-base outline-none"
+                  className="ramu-chat-input flex-1 min-w-0 border-2 border-gray-200 focus:border-ramu-accent rounded-2xl px-3.5 py-3 text-base outline-none"
                   placeholder="अपना सवाल लिखें या बोलें..."
                 />
 
@@ -1564,7 +1929,7 @@ function App() {
                   type="button"
                   disabled={!input.trim() || chatLoading}
                   onClick={() => sendMessage()}
-                  className="h-12 sm:h-13 px-4 sm:px-5 rounded-2xl bg-ramu-accent hover:bg-ramu-dark text-white font-extrabold flex items-center gap-1.5 shrink-0 disabled:opacity-50 transition"
+                  className="ramu-send-button h-12 sm:h-13 px-4 sm:px-5 rounded-2xl bg-ramu-accent hover:bg-ramu-dark text-white font-extrabold flex items-center gap-1.5 shrink-0 disabled:opacity-50 transition"
                   aria-label="सवाल भेजें"
                 >
                   <SendIcon className="w-5 h-5" />
@@ -1594,6 +1959,7 @@ function App() {
           </div>
         </div>
       )}
+      {showAbout && <RamuAboutPresentation onClose={() => setShowAbout(false)} />}
     </div>
   )
 }

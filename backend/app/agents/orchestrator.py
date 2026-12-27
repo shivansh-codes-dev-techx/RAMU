@@ -145,6 +145,9 @@ class RAMUOrchestrator:
         text = message.lower().strip()
         def has(*terms):
             return any(re.search(rf"(?<![a-z]){re.escape(term)}(?![a-z])", text) if term.isascii() else term in text for term in terms)
+
+        irrigation_query = self._is_irrigation_query(text)
+        current_weather = self._is_current_weather_query(text)
         domains = []
         if has("बीमारी", "रोग", "कीट", "pest", "disease", "yellow leaves", "leaf spots", "rust", "धब्बे", "पाउडर", "सूखना") or any(x in text for x in ("पत्तियां पीली", "पत्तियाँ पीली", "पत्ते पीले", "पीली पत्त")):
             domains.append("crop_health")
@@ -163,12 +166,31 @@ class RAMUOrchestrator:
             "नर्सरी", "रोपाई", "nursery", "transplant",
         )):
             domains.append("crop_planning")
-        if "सिंचाई" in text or "irrigation" in text:
+        # A short crop declaration is a contextual crop-planning follow-up.
+        # Do not send it to an LLM classifier that may invent another domain.
+        if not domains and not irrigation_query and not current_weather and len(text) <= 80 and any(term in text for term in ("गेहूँ", "गेहूं", "धान", "wheat", "rice", "paddy")):
+            domains.append("crop_planning")
+        # Irrigation is handled by the existing weather/water agent, but the
+        # agent distinguishes evidence-based crop guidance from live-weather
+        # decisions. Keep this branch after the more specific intent checks so
+        # generic crop irrigation is not treated as a weather-only question.
+        if irrigation_query or current_weather:
             if "weather_water" not in domains:
                 domains.append("weather_water")
         if "crop_health" in domains:
             domains = ["crop_health"] + [d for d in domains if d != "crop_health"]
         return domains
+
+    @staticmethod
+    def _is_irrigation_query(text: str) -> bool:
+        return any(term in text for term in ("सिंचाई", "irrigation", "irrigate", "watering", "पानी देना", "पानी की जरूरत"))
+
+    @staticmethod
+    def _is_current_weather_query(text: str) -> bool:
+        return any(term in text for term in (
+            "मौसम", "बारिश", "वर्षा", "तापमान", "पूर्वानुमान",
+            "weather", "rain", "rainfall", "temperature", "forecast",
+        ))
 
     @staticmethod
     def _parse_classification(value: str) -> str:

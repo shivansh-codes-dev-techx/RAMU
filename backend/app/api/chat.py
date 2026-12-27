@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 import logging
 from pydantic import BaseModel, Field, field_validator
 from app.services.ai_factory import get_ai_provider
@@ -21,7 +21,10 @@ from app.rag.retriever import Retriever
 from app.database.session import get_db
 from app.models.farmer_profile import FarmerProfile
 from app.models.chat_turn import ChatTurn
-from app.services.session_auth import create_session, require_session
+from app.services.session_auth import create_session, create_account_chat_session, require_session, require_account_session, require_cookie_owned_session
+from app.services.account_auth import current_account
+from app.services.farmer_context import load_farmer_context
+from app.core.config import get_settings
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from fastapi import File, Form, Header, Query, UploadFile
@@ -52,7 +55,11 @@ def _history_for(db, session_id):
                 .limit(6)
                 .all()
             )
-            entries = [turn.entry for turn in reversed(turns)]
+            entries = [
+                cleaned
+                for turn in reversed(turns)
+                if (cleaned := _sanitize_history_entry(turn.entry))
+            ]
         except SQLAlchemyError:
             logger.warning("chat_history_load_failed", exc_info=True)
         chat_history[session_id] = deque(entries, maxlen=6)
@@ -61,8 +68,11 @@ def _history_for(db, session_id):
 
 def _remember(db, session_id, *entries):
     for entry in entries:
-        chat_history[session_id].append(entry)
-        db.add(ChatTurn(session_id=session_id, entry=entry))
+        cleaned = _sanitize_history_entry(entry)
+        if not cleaned:
+            continue
+        chat_history[session_id].append(cleaned)
+        db.add(ChatTurn(session_id=session_id, entry=cleaned))
     try:
         db.commit()
     except SQLAlchemyError:
@@ -83,15 +93,42 @@ def _split_turn(entry):
     return []
 
 
+def _sanitize_history_entry(entry):
+    """Keep valid user text and non-empty assistant text without rewriting either."""
+    if not isinstance(entry, str) or not entry.strip():
+        return None
+    parts = _split_turn(entry)
+    if not parts:
+        return None
+    cleaned = []
+    for role, text in parts:
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if role == "user":
+            cleaned.append(f"User: {text}")
+        elif role == "assistant":
+            cleaned.append(f"RAMU: {text}")
+    return "\n".join(cleaned) if cleaned else None
+
+
 @router.get("/history/{session_id}")
 def chat_history_endpoint(
     session_id: str,
+    request: Request,
     limit: int = Query(default=200, ge=1, le=500),
     db: Session = Depends(get_db),
     x_session_token: str = Header(default=None, alias="X-Session-Token"),
 ):
     """Stored conversation of the caller's own session, oldest first (same credential check as chat)."""
-    require_session(db, session_id, x_session_token)
+    cookie_account = None
+    try:
+        cookie_account = current_account(request, db)
+    except HTTPException:
+        cookie_account = None
+    if cookie_account:
+        require_cookie_owned_session(db, session_id, cookie_account.id)
+    else:
+        require_session(db, session_id, x_session_token)
     turns = (
         db.query(ChatTurn)
         .filter(ChatTurn.session_id == session_id)
@@ -128,6 +165,42 @@ def _provider_error_message(exc):
     return "AI सेवा में अस्थायी समस्या है। कृपया बाद में पुनः प्रयास करें।"
 
 
+def _build_direct_system_message(message: str) -> str:
+    prompt = (
+        "आप RAMU के लिए सीधे उत्तर देने वाले Gemini हैं। किसान के प्रश्न का पहला वाक्य ही सीधा उत्तर हो। "
+        "सरल, स्वाभाविक और व्याकरणिक हिंदी में लिखें, जो उत्तर प्रदेश के सामान्य किसान को आसानी से समझ आए। "
+        "छोटे वाक्य रखें; केवल जरूरत होने पर छोटे बुलेट दें और अनावश्यक भूमिका, दोहराव या निष्कर्ष न जोड़ें। "
+        "किसान को नाम से तभी संबोधित करें जब संदर्भ में सचमुच जरूरी हो; नाम को बार-बार न दोहराएं और बिना जरूरत अभिवादन न करें। "
+        "कृषि के मानक तकनीकी शब्दों का गलत शाब्दिक अनुवाद न करें। CRI को 'क्राउन रूट इनिशिएशन (CRI) अवस्था' लिखें "
+        "और जरूरत हो तो समझाएं: 'जड़ें बनने और कल्ले निकलने की शुरुआती अवस्था'। अन्य आम तकनीकी या मशीन के नाम "
+        "English में रखकर उनका छोटा हिंदी अर्थ दें, यदि अनुवाद से अर्थ बिगड़ सकता हो। "
+        "कृषि सलाह को सार्वभौमिक नियम की तरह न लिखें। जहां जरूरी हो वहां मिट्टी, बुवाई की तारीख, फसल की अवस्था, "
+        "मौसम या सिंचाई की उपलब्धता जैसी शर्तों का उल्लेख करें। सामान्य जानकारी को जिले-विशेष या सरकारी स्वीकृत सलाह न बताएं, "
+        "और अनिश्चित होने पर उसे साफ बताएं; जानकारी न गढ़ें। गैर-कृषि प्रश्न का भी सीधे, सही और संक्षिप्त उत्तर दें। "
+        "किसी RAG, PDF, खोज, स्रोत या सत्यापन का दावा न करें क्योंकि इस direct mode में कोई दस्तावेज़ नहीं भेजा गया है। "
+        "किसान का उपलब्ध संदर्भ उपयोग करें, लेकिन उसे उत्तर में अनावश्यक रूप से दोहराएं।"
+    )
+    residue_terms = (
+        "पराली", "फसल अवशेष", "अवशेष", "stubble", "residue", "जलाना", "burning",
+        "happy seeder", "super seeder", "mulcher", "straw management", "कम्पोस्ट", "compost",
+    )
+    if any(term in (message or "").lower() for term in residue_terms):
+        prompt += (
+            " यह फसल-अवशेष/PS14 प्रश्न है: अवशेष जलाने की सलाह कभी न दें। पहले सीधी व्यावहारिक सिफारिश दें, "
+            "फिर किसान का अगला कदम, जरूरी उपकरण/संसाधन, लाभ और सीमाएं बताएं। खेत में अवशेष रखने या मिलाने की "
+            "in-situ विधि, Happy Seeder/Super Seeder, Mulcher/Straw Management System, उपयुक्त incorporation, "
+            "कम्पोस्ट/जैविक अपघटन, biomass collection और सुरक्षित होने पर cattle fodder जैसे विकल्पों की उपयुक्तता "
+            "और सीमाएं समझाएं; किसी एक मशीन को हर खेत के लिए सही न बताएं। सलाह देते समय फसल और अवशेष का प्रकार, "
+            "मात्रा, कटाई हो चुकी है या नहीं, अगली फसल, उपलब्ध मशीन, बजट और स्पष्ट रूप से दिए जिले को ध्यान में रखें। "
+            "ताजा अवशेष मिलाने की सलाह से पहले समय, मिट्टी की नमी, अपघटन और nitrogen management का ध्यान रखें। "
+            "कम्पोस्ट, biomass energy/industrial use, सुरक्षित चारा और collection/aggregation को resource विकल्प के रूप में बताएं, "
+            "लेकिन संभावित business opportunity को पक्की आय न बताएं। स्थानीय मशीन, खरीदार, collection centre, कीमत, "
+            "योजना, subsidy या income का दावा न करें; इनके लिए स्थानीय पुष्टि जरूरी बताएं। महत्वपूर्ण जानकारी न हो तो "
+            "एक ही सरल follow-up सवाल पूछें, कई सवाल एक साथ नहीं।"
+        )
+    return prompt
+
+
 def _source_metadata(sources):
     normalized = []
     for source in sources or []:
@@ -150,7 +223,7 @@ def _source_metadata(sources):
         elif "data.gov" in provider.lower() or "agmarknet" in provider.lower():
             kind = "mandi_status_unknown"
         elif "open-meteo" in provider.lower():
-            kind = "weather_status_unknown"
+            kind = "weather"
         elif source.get("filename") or source.get("page") or source.get("text"):
             kind = "rag"
         else:
@@ -161,6 +234,8 @@ def _source_metadata(sources):
             "page": source.get("page"),
             "url": source.get("source_url") or source.get("url"),
             "date": source.get("updated_at") or source.get("date"),
+            "source_type": source.get("source_type"),
+            "freshness": source.get("freshness"),
         })
     return normalized
 
@@ -173,6 +248,7 @@ def _with_issued_token(payload, issued_token):
 
 @router.post("/image")
 async def image_chat_endpoint(
+    http_request: Request,
     file: UploadFile = File(...),
     session_id: str = Form(...),
     question: str = Form(""),
@@ -180,7 +256,15 @@ async def image_chat_endpoint(
     db: Session = Depends(get_db),
     x_session_token: str = Header(default=None, alias="X-Session-Token"),
 ):
-    require_session(db, session_id, x_session_token)
+    cookie_account = None
+    try:
+        cookie_account = current_account(http_request, db)
+    except HTTPException:
+        cookie_account = None
+    if cookie_account:
+        require_cookie_owned_session(db, session_id, cookie_account.id)
+    else:
+        require_session(db, session_id, x_session_token)
     allowed_types = {"image/jpeg", "image/png", "image/webp"}
     allowed_formats = {"JPEG", "PNG", "WEBP"}
     if file.content_type not in allowed_types:
@@ -207,7 +291,12 @@ async def image_chat_endpoint(
     if width < 32 or height < 32 or width > 8192 or height > 8192:
         raise HTTPException(status_code=400, detail="चित्र का आकार अनुमत सीमा से बाहर है।")
 
-    profile = db.query(FarmerProfile).filter(FarmerProfile.session_id == session_id).first()
+    profile_query = db.query(FarmerProfile).filter(FarmerProfile.session_id == session_id)
+    if cookie_account:
+        profile_query = db.query(FarmerProfile).filter(
+            (FarmerProfile.session_id == session_id) | (FarmerProfile.account_id == cookie_account.id)
+        )
+    profile = profile_query.first()
     profile_context = ""
     if profile:
         profile_context = ", ".join(
@@ -286,134 +375,106 @@ class ChatRequest(BaseModel):
 @router.post("")
 async def chat_endpoint(
     request: ChatRequest,
+    http_request: Request,
     provider: AIProvider = Depends(get_ai_provider),
     db: Session = Depends(get_db),
     x_session_token: str = Header(default=None, alias="X-Session-Token"),
 ):
     issued_token = None
+    cookie_account = None
+    try:
+        cookie_account = current_account(http_request, db)
+    except HTTPException:
+        cookie_account = None
     if request.session_id:
-        require_session(db, request.session_id, x_session_token)
+        if cookie_account:
+            require_cookie_owned_session(db, request.session_id, cookie_account.id)
+        else:
+            require_session(db, request.session_id, x_session_token)
         session_id = request.session_id
     else:
-        session_id, issued_token = create_session(db)
+        session_id, issued_token = create_account_chat_session(db, cookie_account) if cookie_account else create_session(db)
 
     context = "\n".join(_history_for(db, session_id))
 
-    profile = db.query(FarmerProfile).filter(FarmerProfile.session_id == session_id).first()
-
-    confirmation = request.message.strip()
-    if session_id in pending_profile_updates and confirmation in {"हाँ", "हां", "yes", "confirm", "पुष्टि"}:
-        update = pending_profile_updates.pop(session_id)
-        if profile:
-            for key, value in update.items():
-                if getattr(profile, key, None) in (None, "", [], {}):
-                    setattr(profile, key, value)
-        else:
-            profile = FarmerProfile(session_id=session_id, **update)
-            db.add(profile)
-        db.commit()
-        db.refresh(profile)
-        _remember(db, session_id, f"User: {request.message}", "RAMU: जानकारी सहेज ली गई।")
-        result = {"session_id": session_id, "response": "जानकारी सहेज ली गई।"}
-        if issued_token:
-            result["session_token"] = issued_token
-        return result
-
-    district_match = re.search(
-        r"(?:मेरा जिला|district)\s*(?:है|:|-)?\s*([^\s,]+)",
-        request.message,
-        flags=re.I,
-    )
-    if district_match:
-        district = district_match.group(1).strip("।,. ")
-        if profile and profile.district and profile.district != district:
-            return _with_issued_token({
-                "session_id": session_id,
-                "response": f"वर्तमान प्रोफ़ाइल में जिला {profile.district} है। क्या आप इसे {district} से बदलना चाहते हैं? कृपया पुष्टि करें।",
-            }, issued_token)
-        pending_profile_updates[session_id] = {"district": district}
-        return _with_issued_token({
-            "session_id": session_id,
-            "response": f"क्या मैं जिला {district} को आपकी प्रोफ़ाइल में सहेजूँ? कृपया हाँ/नहीं में पुष्टि करें।",
-        }, issued_token)
-
-    farmer_info = {
-        "district": profile.district if profile else request.district,
-        "season": profile.current_season if profile else request.season,
-        "soil": profile.soil_type if profile else request.soil,
-        "village": profile.village if profile else None,
-        "land_area": profile.land_area if profile else None,
-        "land_unit": profile.land_unit if profile else None,
-        "irrigation_available": profile.irrigation_available if profile else None,
-        "water_source": profile.water_source if profile else None,
-        "current_crops": profile.current_crops if profile else None,
-        "primary_crops": profile.primary_crops if profile else None,
-    }
-    farmer_info = {key: value for key, value in farmer_info.items() if value not in (None, "", [], {})}
-
-    if (
-        not farmer_info.get("district")
-        and not find_district_in_text(request.message)
-        and any(word in request.message for word in ("किस किस्म", "कौन-सी किस्म", "बुवाई", "कौन सी किस्म"))
-    ):
-        return _with_issued_token({
-            "session_id": session_id,
-            "response": "सही किस्म और तैयारी के लिए आपका जिला/क्षेत्र बताएं। क्या आप जिला प्रोफ़ाइल में जोड़ना चाहते हैं?",
-        }, issued_token)
-
-    try:
-        guard = ScopeGuard(provider)
-        scope_result = await guard.check_scope(request.message, context=context)
-    except ProviderError as exc:
-        if isinstance(exc, ProviderTimeoutError):
-            status_code = 504
-        elif isinstance(exc, ProviderRateLimitError):
-            status_code = 429
-        else:
-            status_code = 503
-        raise HTTPException(status_code=status_code, detail=_provider_error_message(exc))
-
-    if scope_result.classification == "OUT_OF_SCOPE":
-        _remember(db, session_id, f"User: {request.message}", "RAMU: कृषि सहायक सीमा का उत्तर")
-        return _with_issued_token({
-            "session_id": session_id,
-            "response": "मैं RAMU हूँ, उत्तर प्रदेश के किसानों के लिए बनाया गया कृषि सहायक। मैं खेती, फसल, मिट्टी, सिंचाई, मौसम, मंडी भाव और कृषि योजनाओं से जुड़े सवालों में मदद कर सकता हूँ। कृपया खेती से संबंधित कोई सवाल पूछें."
-        }, issued_token)
-
-    if scope_result.classification == "NEEDS_CLARIFICATION":
-        response_text = scope_result.clarification_question or "क्या आप खेती से संबंधित अपना सवाल स्पष्ट कर सकते हैं?"
-        _remember(db, session_id, f"User: {request.message}", f"RAMU: {response_text}")
-        return _with_issued_token({
-            "session_id": session_id,
-            "response": response_text
-        }, issued_token)
-
-    # IN_SCOPE (Use Orchestrator)
-    try:
-        retriever = Retriever()
-        orchestrator = RAMUOrchestrator(provider, retriever=retriever)
-        request_profile = dict(request.farmer_profile or {})
-        if request.district:
-            request_profile.setdefault("district", request.district)
-        if request.season:
-            request_profile.setdefault("season", request.season)
-        if request.soil:
-            request_profile.setdefault("soil", request.soil)
-        combined_farmer_info = {**request_profile, **farmer_info}
-        result = await orchestrator.route_and_get_response(
-            request.message,
-            context=context,
-            farmer_info=combined_farmer_info,
+    profile_query = db.query(FarmerProfile).filter(FarmerProfile.session_id == session_id)
+    if cookie_account:
+        profile_query = db.query(FarmerProfile).filter(
+            (FarmerProfile.session_id == session_id) | (FarmerProfile.account_id == cookie_account.id)
         )
+    profile = profile_query.first()
 
-        # Update context
-        _remember(db, session_id, f"User: {request.message}\nRAMU: {result['response']}")
-
+    # Keep the showcase response direct, but enforce RAMU's agriculture-only
+    # domain before sending a message to Gemini.
+    scope_result = await ScopeGuard(provider).check_scope(request.message, context=context)
+    if scope_result.classification != "IN_SCOPE":
         return _with_issued_token({
             "session_id": session_id,
-            "response": result['response'],
-            "sources": result.get('sources', []),
-            "source_metadata": _source_metadata(result.get('sources', [])),
+            "response": "मैं केवल खेती, फसल, मिट्टी, मौसम, सिंचाई, मंडी और कृषि से जुड़े सवालों में मदद कर सकता हूँ। कृपया खेती से जुड़ा सवाल पूछें।",
+            "sources": [],
+            "source_metadata": [],
+        }, issued_token)
+
+    # Direct Gemini showcase mode: the chat message is sent once to the
+    # configured provider. RAG, scope classification, orchestration, response
+    # rewriting, and source fabrication are intentionally bypassed here.
+    farmer_context = {}
+    if profile:
+        farmer_context = {
+            key: value for key, value in {
+                "name": profile.name,
+                "state": profile.state,
+                "district": profile.district,
+                "village": profile.village,
+                "land_area": profile.land_area,
+                "land_unit": profile.land_unit,
+                "soil_type": profile.soil_type,
+                "irrigation_available": profile.irrigation_available,
+                "water_source": profile.water_source,
+                "primary_crops": profile.primary_crops,
+                "current_crops": profile.current_crops,
+            }.items()
+            if value not in (None, "", [], {})
+        }
+    if cookie_account:
+        structured_context = load_farmer_context(db, cookie_account.id)
+        farmer_context.update({
+            key: value for key, value in structured_context.items()
+            if value not in (None, "", [], {}) and key not in {"account_id", "preferred_language"}
+        })
+    request_context = {
+        key: value for key, value in {
+            **(request.farmer_profile or {}),
+            "district": request.district,
+            "season": request.season,
+            "soil": request.soil,
+        }.items()
+        if value not in (None, "", [], {})
+    }
+    farmer_context.update(request_context)
+
+    system_message = _build_direct_system_message(request.message)
+    user_message = request.message
+    if context or farmer_context:
+        user_message = (
+            f"किसान का संदर्भ:\n{farmer_context or 'उपलब्ध नहीं'}\n\n"
+            f"पिछली बातचीत:\n{context or 'उपलब्ध नहीं'}\n\n"
+            f"नया प्रश्न:\n{request.message}"
+        )
+    try:
+        response_text = await provider.generate_response([
+            {"role": "system", "content": system_message},
+            {"role": "user", "content": user_message},
+        ], max_tokens=get_settings().AI_RESPONSE_MAX_TOKENS)
+        if not isinstance(response_text, str) or not response_text.strip():
+            raise ProviderResponseError("Gemini returned an empty response.")
+        response_text = response_text.strip()
+        _remember(db, session_id, f"User: {request.message}\nRAMU: {response_text}")
+        return _with_issued_token({
+            "session_id": session_id,
+            "response": response_text,
+            "sources": [],
+            "source_metadata": [],
         }, issued_token)
     except ProviderError as exc:
         if isinstance(exc, ProviderTimeoutError):
@@ -422,6 +483,20 @@ async def chat_endpoint(
             status_code = 429
         else:
             status_code = 503
+        timeout_type = getattr(exc, "timeout_type", None) or "none"
+        logger.warning(
+            "chat_provider_error provider=%s category=%s timeout_type=%s status_code=%d",
+            provider.__class__.__name__,
+            exc.__class__.__name__,
+            timeout_type,
+            status_code,
+            extra={
+                "provider": provider.__class__.__name__,
+                "category": exc.__class__.__name__,
+                "timeout_type": timeout_type,
+                "status_code": status_code,
+            },
+        )
         raise HTTPException(status_code=status_code, detail=_provider_error_message(exc))
     except Exception as exc:
         logger.exception("Unhandled AI chat request failure")

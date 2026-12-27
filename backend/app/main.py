@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -15,17 +16,38 @@ from app.database.session import Base, engine
 from app.models import farmer_profile  # noqa: F401
 from app.models import session as session_model  # noqa: F401
 from app.models import gov_data  # noqa: F401
+from app.models import account  # noqa: F401
+from app.api.auth import router as auth_router
+from app.api.farms import router as farms_router
+from app.api.insights import router as insights_router
+from app.api.locations import router as locations_router
+from app.api.crop_plans import router as crop_plans_router
+from app.api.residue import router as residue_router
+from app.api.agent_demo import router as agent_demo_router
 
 settings = get_settings()
 _is_production = settings.APP_ENV.lower() == "production"
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    try:
+        yield
+    finally:
+        from app.services.ai_provider import close_shared_gemini_clients
+        await close_shared_gemini_clients()
+
+
 # API docs/schema are hidden in production.
 app = FastAPI(
     title="RAMU API",
+    lifespan=lifespan,
     docs_url=None if _is_production else "/docs",
     redoc_url=None if _is_production else "/redoc",
     openapi_url=None if _is_production else "/openapi.json",
 )
-Base.metadata.create_all(bind=engine)
+if settings.AUTO_CREATE_SCHEMA:
+    Base.metadata.create_all(bind=engine)
 
 allowed_origins = [
     origin.strip()
@@ -96,6 +118,13 @@ app.include_router(chat_router, prefix="/api/v1/chat")
 app.include_router(profiles_router, prefix="/api/v1")
 app.include_router(sessions_router, prefix="/api/v1")
 app.include_router(marketplace_router, prefix="/api/v1")
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(farms_router, prefix="/api/v1")
+app.include_router(insights_router, prefix="/api/v1")
+app.include_router(locations_router, prefix="/api/v1")
+app.include_router(crop_plans_router, prefix="/api/v1")
+app.include_router(residue_router, prefix="/api/v1")
+app.include_router(agent_demo_router, prefix="/api/v1")
 
 if __name__ == "__main__":
     import uvicorn

@@ -60,3 +60,271 @@
 .typing-dot-3 {
   animation: bounce-dot 1.2s 0.36s infinite ease-in-out;
 }
+
+@layer components {
+  .ramu-app-shell {
+    position: relative;
+    isolation: isolate;
+    background: rgba(248, 250, 245, 0.2);
+  }
+
+  .ramu-app-shell::before {
+    content: '';
+    position: fixed;
+    inset: -18px;
+    z-index: -1;
+    pointer-events: none;
+    background: url('./assets/background.jpg') center / cover no-repeat;
+    filter: blur(5px);
+    opacity: 0.52;
+    transform: scale(1.035);
+  }
+
+  .ramu-topbar {
+    box-shadow: 0 10px 30px rgba(20, 69, 47, 0.16);
+  }
+
+  .ramu-brand-mark,
+  .ramu-about-r-mark {
+    display: grid;
+    place-items: center;
+    border-radius: 0.9rem;
+    background: linear-gradient(145deg, #fbbf24, #d98a16);
+    color: #14452f;
+    font-weight: 950;
+    line-height: 1;
+    box-shadow: 0 8px 18px rgba(217, 138, 22, 0.25);
+  }
+
+  .ramu-brand-mark {
+    width: 2.75rem;
+    height: 2.75rem;
+    font-size: 1.55rem;
+  }
+
+  .ramu-auth-shell {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .ramu-auth-shell::before {
+    content: '';
+    position: fixed;
+    inset: -18px;
+    z-index: -1;
+    background: url('./assets/background.jpg') center / cover no-repeat;
+    filter: blur(5px);
+    opacity: 0.38;
+    transform: scale(1.035);
+  }
+
+  .ramu-about-backdrop {
+    background: rgba(7, 31, 20, 0.72);
+    backdrop-filter: blur(8px);
+  }
+
+  .ramu-about-modal {
+    animation: about-rise 260ms ease-out both;
+  }
+
+  .ramu-about-hero {
+    background: linear-gradient(120deg, #14452f, #1f7a44);
+  }
+
+  .ramu-about-r-mark {
+    width: 2.75rem;
+    height: 2.75rem;
+    font-size: 1.5rem;
+  }
+
+  .ramu-workflow-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .ramu-workflow-step {
+    position: relative;
+    min-height: 10.5rem;
+    padding: 1rem;
+    border: 1px solid rgba(39, 131, 75, 0.16);
+    border-radius: 1.25rem;
+    background: linear-gradient(160deg, #fbfdf9, #f1f8ef);
+    animation: workflow-in 480ms var(--step-delay) ease-out both;
+  }
+
+  .ramu-workflow-symbol {
+    display: grid;
+    width: 2.4rem;
+    height: 2.4rem;
+    margin-bottom: 0.65rem;
+    place-items: center;
+    border-radius: 0.8rem;
+    background: #dff3e5;
+    color: #1f7a44;
+    font-size: 1.3rem;
+    font-weight: 900;
+  }
+
+  @keyframes about-rise {
+    from { opacity: 0; transform: translateY(18px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @keyframes workflow-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .ramu-hero {
+    isolation: isolate;
+    box-shadow: 0 22px 55px rgba(20, 69, 47, 0.2);
+  }
+
+  .ramu-hero::after {
+    content: '';
+    position: absolute;
+    width: 18rem;
+    height: 18rem;
+    right: -5rem;
+    bottom: -8rem;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    box-shadow: 0 0 0 2.5rem rgba(255, 255, 255, 0.04), 0 0 0 5rem rgba(255, 255, 255, 0.025);
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  .ramu-service-card {
+    position: relative;
+    overflow: hidden;
+    transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+  }
+
+  .ramu-service-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 16px 30px rgba(20, 69, 47, 0.11);
+  }
+
+  .ramu-core-card {
+    border-color: #d98a16;
+    background: linear-gradient(145deg, #fff9e9 0%, #f4f9df 100%);
+    box-shadow: 0 10px 26px rgba(217, 138, 22, 0.13);
+  }
+
+  .ramu-core-badge {
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid rgba(180, 83, 9, 0.25);
+    border-radius: 999px;
+    background: #fff3c4;
+    color: #854d0e;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+  }
+
+  .ramu-chat-backdrop {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .ramu-chat-window {
+    border: 1px solid rgba(20, 69, 47, 0.16);
+    box-shadow: 0 28px 80px rgba(9, 35, 23, 0.3);
+  }
+
+  .ramu-chat-header {
+    background: linear-gradient(110deg, #14452f, #1f7a44);
+  }
+
+  .ramu-chat-messages {
+    background: linear-gradient(180deg, #f8fbf4 0%, #f4f7ef 100%);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(31, 122, 68, 0.35) transparent;
+  }
+
+  .ramu-chat-quickbar {
+    box-shadow: 0 2px 8px rgba(20, 69, 47, 0.05);
+  }
+
+  .ramu-chat-welcome {
+    box-shadow: 0 10px 28px rgba(20, 69, 47, 0.08);
+  }
+
+  .ramu-message-bubble {
+    box-shadow: 0 7px 20px rgba(20, 69, 47, 0.07);
+    word-break: break-word;
+  }
+
+  .ramu-message-user {
+    background: linear-gradient(135deg, #14452f, #1f7a44);
+  }
+
+  .ramu-message-assistant {
+    border-color: rgba(31, 122, 68, 0.16);
+  }
+
+  .ramu-speak-button,
+  .ramu-send-button,
+  .ramu-mic-button {
+    transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  }
+
+  .ramu-speak-button:hover,
+  .ramu-send-button:hover:not(:disabled),
+  .ramu-mic-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px rgba(31, 122, 68, 0.2);
+  }
+
+  .ramu-mic-button {
+    box-shadow: 0 8px 18px rgba(20, 69, 47, 0.2);
+  }
+
+  .ramu-chat-input {
+    background: #fbfdf9;
+    box-shadow: inset 0 1px 2px rgba(20, 69, 47, 0.04);
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+
+  .ramu-chat-input:focus {
+    box-shadow: 0 0 0 4px rgba(39, 131, 75, 0.12);
+  }
+
+  .ramu-thinking {
+    border-color: rgba(31, 122, 68, 0.16);
+  }
+
+  @media (max-width: 640px) {
+    .ramu-workflow-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .ramu-workflow-step {
+      min-height: auto;
+    }
+
+    .ramu-brand-mark {
+      width: 2.45rem;
+      height: 2.45rem;
+      font-size: 1.35rem;
+    }
+
+    .ramu-chat-window {
+      border: 0;
+      border-radius: 1.25rem 1.25rem 0 0;
+    }
+
+    .ramu-message-bubble {
+      max-width: 92%;
+      font-size: 0.98rem;
+      line-height: 1.75;
+    }
+
+    .ramu-composer {
+      padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    }
+  }
+}

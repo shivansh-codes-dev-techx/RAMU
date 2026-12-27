@@ -37,7 +37,7 @@ def test_nursery_and_transplanting_route_to_crop_planning():
     assert "crop_planning" not in orch._heuristic_domains("पौधे की पत्तियों पर कीट लगे हैं")
 
 
-def test_irrigation_falls_back_to_cited_evidence_when_ai_output_is_not_hindi():
+def test_irrigation_hides_raw_evidence_when_ai_output_is_not_hindi():
     from unittest.mock import AsyncMock, MagicMock
     from app.agents.weather_water import WeatherWaterAgent
 
@@ -51,5 +51,7 @@ def test_irrigation_falls_back_to_cited_evidence_when_ai_output_is_not_hindi():
     result = asyncio.run(agent.get_response("कानपुर में गेहूँ की पहली सिंचाई कब करें?"))
 
     assert "In Kanpur, when should" not in result["response"]
-    assert "Wheat first irrigation at 20-25 days." in result["response"]
+    assert "Wheat first irrigation at 20-25 days." not in result["response"]
+    assert "विश्वसनीय हिंदी उत्तर अभी तैयार नहीं हो सका" in result["response"]
+    assert provider.generate_response.await_count == 2
     assert result["sources"] and result["sources"][0]["page"] == 2

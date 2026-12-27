@@ -148,7 +148,7 @@ class CropHealthAgent(Agent):
             {"role": "user", "content": f"फसल: {crop}\nलक्षण: {symptoms}\nकिसान का सवाल: {message}"},
         ]
 
-        response = await self.generate_safely(messages)
+        response = await self.generate_direct(messages)
         if not response:
             return self.structured_response(
                 "crop_health",
@@ -157,25 +157,17 @@ class CropHealthAgent(Agent):
                 status="provider_unavailable",
             )
 
-        if not self._is_valid_response(response, crop, message, evidence):
-            retry_messages = [
-                {
-                    "role": "system",
-                    "content": system_prompt + "\nचेतावनी: पिछला उत्तर अमान्य था। केवल संक्षिप्त शुद्ध देवनागरी हिंदी में उत्तर दें और कोई बाहरी फसल या दोहराव न लिखें।",
-                },
-                {"role": "user", "content": f"फसल: {crop}\nलक्षण: {symptoms}\nकिसान का सवाल: {message}"},
-            ]
-            retry_response = await self.generate_safely(retry_messages)
-            if retry_response and self._is_valid_response(retry_response, crop, message, evidence):
-                response = retry_response
-            else:
-                logger.warning("crop_health_response_rejected", extra={"crop": crop})
-                return self.structured_response(
-                    "crop_health",
-                    _SAFE_CLARIFICATION_FALLBACK,
-                    sources=[e["metadata"] for e in evidence],
-                    status="insufficient_evidence",
-                )
+        # Direct mode preserves Gemini's non-empty text. Keep only the
+        # agricultural safety guard: unsupported crop/chemical claims still
+        # receive the safe clarification instead of being rewritten.
+        if self._violates_evidence_or_crop(response, crop, message, evidence):
+            logger.warning("crop_health_response_rejected", extra={"crop": crop, "reason": "unsafe_claim"})
+            return self.structured_response(
+                "crop_health",
+                _SAFE_CLARIFICATION_FALLBACK,
+                sources=[e["metadata"] for e in evidence],
+                status="insufficient_evidence",
+            )
 
         return self.structured_response("crop_health", response, sources=[e["metadata"] for e in evidence])
 

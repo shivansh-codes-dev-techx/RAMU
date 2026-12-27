@@ -8,9 +8,28 @@ from app.database.session import get_db
 from app.models.farmer_profile import FarmerProfile
 from app.models.chat_turn import ChatTurn
 from app.services.session_auth import require_session, session_token_header
+from app.services.account_auth import current_account, require_csrf
 
 
 router = APIRouter()
+
+@router.get("/profile")
+def get_authenticated_profile(request, db: Session = Depends(get_db)):
+    account = current_account(request, db)
+    profile = db.query(FarmerProfile).filter(FarmerProfile.account_id == account.id).first()
+    return _to_dict(profile) if profile else {"account_id": account.id, "name": account.name, "state": account.state, "district": account.district, "village": account.village, "preferred_language": account.preferred_language}
+
+@router.put("/profile")
+def update_authenticated_profile(request, payload: "ProfilePayload", db: Session = Depends(get_db)):
+    account = current_account(request, db); require_csrf(request, db)
+    profile = db.query(FarmerProfile).filter(FarmerProfile.account_id == account.id).first()
+    if not profile:
+        profile = FarmerProfile(account_id=account.id, session_id=f"account-{account.id}")
+        db.add(profile)
+    for key, value in payload.model_dump(exclude_unset=True).items(): setattr(profile, key, value)
+    for key in ("name", "state", "district", "village", "preferred_language"):
+        if key in payload.model_fields_set and hasattr(account, key): setattr(account, key, getattr(payload, key))
+    db.commit(); db.refresh(profile); return _to_dict(profile)
 
 
 class ProfilePayload(BaseModel):

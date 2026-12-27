@@ -1,7 +1,7 @@
 from app.core.config import get_settings
-from app.services.ai_provider import OpenAICompatibleProvider, OllamaProvider, AIProvider
+from app.services.ai_provider import GeminiProvider, OpenAICompatibleProvider, OllamaProvider, AIProvider
 
-SUPPORTED_AI_PROVIDERS = {"ollama", "openai-compatible"}
+SUPPORTED_AI_PROVIDERS = {"gemini", "ollama", "openai-compatible"}
 
 def get_ai_provider() -> AIProvider:
     settings = get_settings()
@@ -15,6 +15,15 @@ def get_ai_provider() -> AIProvider:
         return OllamaProvider(
             base_url=settings.AI_API_BASE_URL,
             model_name=settings.AI_MODEL_NAME
+        )
+    if provider == "gemini":
+        return GeminiProvider(
+            api_key=settings.GEMINI_API_KEY,
+            model_name=settings.GEMINI_MODEL,
+            base_url=settings.GEMINI_API_BASE_URL,
+            timeout=settings.AI_REQUEST_TIMEOUT_SECONDS,
+            temperature=settings.AI_TEMPERATURE,
+            top_p=settings.AI_TOP_P,
         )
     return OpenAICompatibleProvider(
         base_url=settings.AI_API_BASE_URL,

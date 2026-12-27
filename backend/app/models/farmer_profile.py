@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Float, Integer, JSON, String, Text
+from sqlalchemy import Column, Float, Integer, JSON, String, Text, ForeignKey
 from app.database.session import Base
 
 
@@ -7,6 +7,7 @@ class FarmerProfile(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     session_id = Column(String(64), unique=True, index=True, nullable=False)
+    account_id = Column(Integer, ForeignKey("farmer_accounts.id", ondelete="SET NULL"), nullable=True, index=True)
     name = Column(String(120), nullable=True)
     state = Column(String(80), nullable=True)
     district = Column(String(80), nullable=True)
