@@ -59,7 +59,7 @@ def me(request: Request, db: Session = Depends(get_db)): return {"account": publ
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     raw = request.cookies.get(COOKIE); record = db.query(AuthSession).filter_by(token_hash=_digest(raw or "")).first()
     if record: record.revoked_at = datetime.now(timezone.utc); db.commit()
-    response.delete_cookie(COOKIE); response.delete_cookie("ramu_csrf")
+    response.delete_cookie(COOKIE, path="/"); response.delete_cookie("ramu_csrf", path="/")
 
 @router.post("/change-pin")
 def change_pin(payload: PinPayload, request: Request, response: Response, db: Session = Depends(get_db)):

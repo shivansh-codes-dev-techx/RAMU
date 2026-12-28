@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -14,13 +14,13 @@ from app.services.account_auth import current_account, require_csrf
 router = APIRouter()
 
 @router.get("/profile")
-def get_authenticated_profile(request, db: Session = Depends(get_db)):
+def get_authenticated_profile(request: Request, db: Session = Depends(get_db)):
     account = current_account(request, db)
     profile = db.query(FarmerProfile).filter(FarmerProfile.account_id == account.id).first()
     return _to_dict(profile) if profile else {"account_id": account.id, "name": account.name, "state": account.state, "district": account.district, "village": account.village, "preferred_language": account.preferred_language}
 
 @router.put("/profile")
-def update_authenticated_profile(request, payload: "ProfilePayload", db: Session = Depends(get_db)):
+def update_authenticated_profile(request: Request, payload: "ProfilePayload", db: Session = Depends(get_db)):
     account = current_account(request, db); require_csrf(request, db)
     profile = db.query(FarmerProfile).filter(FarmerProfile.account_id == account.id).first()
     if not profile:

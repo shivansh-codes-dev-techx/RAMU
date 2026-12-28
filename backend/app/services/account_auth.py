@@ -27,8 +27,10 @@ def issue_auth(db: Session, account: FarmerAccount, response: Response):
     db.add(AuthSession(account_id=account.id, token_hash=_digest(raw), csrf_token_hash=_digest(csrf), expires_at=datetime.now(timezone.utc)+timedelta(days=SESSION_DAYS)))
     db.commit()
     secure = get_settings().APP_ENV.lower() == "production"
-    response.set_cookie(COOKIE, raw, httponly=True, secure=secure, samesite="lax", max_age=SESSION_DAYS*86400)
-    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, secure=secure, samesite="lax", max_age=SESSION_DAYS*86400)
+    # The auth endpoints live under /api/v1/auth, but the same account cookie
+    # must also authenticate /profile, /chat and the other API routes.
+    response.set_cookie(COOKIE, raw, httponly=True, secure=secure, samesite="lax", path="/", max_age=SESSION_DAYS*86400)
+    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, secure=secure, samesite="lax", path="/", max_age=SESSION_DAYS*86400)
 
 def current_account(request: Request, db: Session) -> FarmerAccount:
     raw = request.cookies.get(COOKIE)
