@@ -35,6 +35,20 @@ def issue_auth(db: Session, account: FarmerAccount, response: Response):
     # must also authenticate /profile, /chat and the other API routes.
     response.set_cookie(COOKIE, raw, httponly=True, secure=secure, samesite=same_site, path="/", max_age=SESSION_DAYS*86400)
     response.set_cookie(CSRF_COOKIE, csrf, httponly=False, secure=secure, samesite=same_site, path="/", max_age=SESSION_DAYS*86400)
+    return csrf
+
+def refresh_csrf(request: Request, db: Session, response: Response):
+    raw = request.cookies.get(COOKIE)
+    record = db.query(AuthSession).filter(AuthSession.token_hash == _digest(raw or ""), AuthSession.revoked_at.is_(None)).first()
+    if not record:
+        raise HTTPException(401, "कृपया पहले लॉगिन करें।")
+    csrf = secrets.token_urlsafe(24)
+    record.csrf_token_hash = _digest(csrf)
+    db.commit()
+    secure = get_settings().APP_ENV.lower() == "production"
+    same_site = "none" if secure else "lax"
+    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, secure=secure, samesite=same_site, path="/", max_age=SESSION_DAYS*86400)
+    return csrf
 
 def current_account(request: Request, db: Session) -> FarmerAccount:
     raw = request.cookies.get(COOKIE)

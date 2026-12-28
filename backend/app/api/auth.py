@@ -7,7 +7,7 @@ from argon2 import PasswordHasher
 from app.database.session import get_db
 from app.models.account import FarmerAccount, AuthSession
 from app.models.session import ChatSession
-from app.services.account_auth import normalize_mobile, new_recovery_code, issue_auth, current_account, require_csrf, verify_pin, _ph, _digest, COOKIE
+from app.services.account_auth import normalize_mobile, new_recovery_code, issue_auth, refresh_csrf, current_account, require_csrf, verify_pin, _ph, _digest, COOKIE
 
 router = APIRouter(prefix="/auth")
 
@@ -34,8 +34,8 @@ def register(payload: RegisterPayload, response: Response, db: Session = Depends
     if payload.pin != payload.confirm_pin: raise HTTPException(422, "दोनों PIN एक जैसे होने चाहिए।")
     if db.query(FarmerAccount).filter_by(mobile_number_normalized=payload.mobile_number).first(): raise HTTPException(409, "यह मोबाइल नंबर पहले से पंजीकृत है।")
     code = new_recovery_code(); account = FarmerAccount(name=payload.name.strip(), mobile_number_normalized=payload.mobile_number, pin_hash=_ph.hash(payload.pin), recovery_code_hash=_ph.hash(code))
-    db.add(account); db.commit(); db.refresh(account); issue_auth(db, account, response)
-    return {"account": public(account), "recovery_code": code, "message": "यह recovery code सुरक्षित जगह लिख लें। इसे दोबारा नहीं दिखाया जाएगा।"}
+    db.add(account); db.commit(); db.refresh(account); csrf = issue_auth(db, account, response)
+    return {"account": public(account), "recovery_code": code, "csrf_token": csrf, "message": "यह recovery code सुरक्षित जगह लिख लें। इसे दोबारा नहीं दिखाया जाएगा।"}
 
 @router.post("/login")
 def login(payload: LoginPayload, response: Response, db: Session = Depends(get_db)):
@@ -49,11 +49,16 @@ def login(payload: LoginPayload, response: Response, db: Session = Depends(get_d
             if account.failed_login_count >= 5: account.locked_until = now + timedelta(minutes=min(30, account.failed_login_count-4))
             db.commit()
         raise HTTPException(401, "मोबाइल नंबर या PIN गलत है।")
-    account.failed_login_count = 0; account.locked_until = None; account.last_login_at = now; db.commit(); issue_auth(db, account, response)
-    return {"account": public(account)}
+    account.failed_login_count = 0; account.locked_until = None; account.last_login_at = now; db.commit(); csrf = issue_auth(db, account, response)
+    return {"account": public(account), "csrf_token": csrf}
 
 @router.get("/me")
 def me(request: Request, db: Session = Depends(get_db)): return {"account": public(current_account(request, db))}
+
+@router.get("/csrf")
+def csrf(request: Request, response: Response, db: Session = Depends(get_db)):
+    current_account(request, db)
+    return {"csrf_token": refresh_csrf(request, db, response)}
 
 @router.post("/logout", status_code=204)
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
@@ -74,5 +79,5 @@ def recover(payload: RecoverPayload, response: Response, db: Session = Depends(g
     account = db.query(FarmerAccount).filter_by(mobile_number_normalized=mobile).first()
     if not account or not verify_pin(type("Recovery", (), {"pin_hash": account.recovery_code_hash})(), payload.recovery_code):
         raise HTTPException(401, "मोबाइल नंबर या recovery code गलत है।")
-    account.pin_hash = _ph.hash(payload.new_pin); account.recovery_code_hash = _ph.hash(secrets.token_urlsafe(32)); db.commit(); issue_auth(db, account, response)
-    return {"account": public(account), "message": "PIN बदल दिया गया है। पुराना recovery code अब काम नहीं करेगा।"}
+    account.pin_hash = _ph.hash(payload.new_pin); account.recovery_code_hash = _ph.hash(secrets.token_urlsafe(32)); db.commit(); csrf = issue_auth(db, account, response)
+    return {"account": public(account), "csrf_token": csrf, "message": "PIN बदल दिया गया है। पुराना recovery code अब काम नहीं करेगा।"}

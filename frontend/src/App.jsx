@@ -211,6 +211,7 @@ function App() {
   const profileDistrictSearchRef = useRef(null)
   const sessionIdRef = useRef(sessionId)
   const sessionTokenRef = useRef(sessionToken)
+  const csrfTokenRef = useRef('')
   const sessionInitRef = useRef(null)
 
   const createSession = (accountSession = false) => {
@@ -256,7 +257,7 @@ function App() {
     createSession: () => createSession(authState === 'authenticated'),
   })
 
-  const csrfToken = () => document.cookie.split('; ').find(v => v.startsWith('ramu_csrf='))?.split('=')[1] || ''
+  const csrfToken = () => csrfTokenRef.current || document.cookie.split('; ').find(v => v.startsWith('ramu_csrf='))?.split('=')[1] || ''
 
   const applySavedProfile = saved => {
     if (!saved) return
@@ -290,6 +291,11 @@ function App() {
         throw new Error('unauthenticated')
       }
       const data = await response.json()
+      const csrfResponse = await fetch(`${API_BASE}/api/v1/auth/csrf`, { credentials: 'include' })
+      if (csrfResponse.ok) {
+        const csrfData = await csrfResponse.json()
+        csrfTokenRef.current = csrfData.csrf_token || ''
+      }
       setAccount(data.account)
       await refreshAuthenticatedProfile()
       setAuthState('authenticated')
@@ -360,6 +366,7 @@ function App() {
       const response = await fetch(`${API_BASE}${endpoint}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(readableApiError(data, 'लॉगिन नहीं हो पाया।'))
+      csrfTokenRef.current = data.csrf_token || ''
       setAccount(data.account)
       authEstablished = true
       if (data.recovery_code) setRecoveryCode(data.recovery_code)
@@ -390,6 +397,7 @@ function App() {
     await fetch(`${API_BASE}/api/v1/auth/logout`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': csrfToken() } }).catch(() => {})
     localStorage.removeItem('ramu_session_id'); localStorage.removeItem('ramu_session_token')
     sessionIdRef.current = ''; sessionTokenRef.current = ''
+    csrfTokenRef.current = ''
     setSessionId(''); setSessionToken(''); setAccount(null); setMessages([]); setAuthState('unauthenticated')
   }
 
