@@ -55,6 +55,22 @@ const STAGE_ALIASES = {
   'बुवाई पूर्व पलेवा': ['pre-sowing irrigation', 'pre-sowing'],
 }
 
+const profileCrops = profile => [...new Set([
+  ...(Array.isArray(profile?.current_crops) ? profile.current_crops : []),
+  ...(Array.isArray(profile?.primary_crops) ? profile.primary_crops : []),
+].filter(Boolean))]
+
+const profileCrop = profile => profileCrops(profile)[0] || ''
+
+const profileAreaUnit = value => {
+  const unit = String(value || '').toLocaleLowerCase('hi')
+  if (unit.includes('hectare') || unit.includes('हेक्टेयर')) return 'hectare'
+  if (unit.includes('bigha') || unit.includes('बीघा') || unit.includes('बिघा')) return 'bigha'
+  return 'acre'
+}
+
+const residueLabelForCrop = crop => crop === 'धान' ? 'धान का पुआल' : `${crop || 'गेहूँ'} का अवशेष`
+
 function SearchableOptionField({ value, placeholder, options, onSelect, ariaLabel }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -135,8 +151,8 @@ function AgentAdvicePanel({ apiBase, sessionId, sessionToken, agent, message, di
 export function WeatherLandingPage({ districts, profile, apiBase, sessionId, sessionToken, onBack, onAskChat }) {
   const [district, setDistrict] = useState(profile.district || '')
   const [districtOptions, setDistrictOptions] = useState(districts.map(name => ({ name, english_name: DISTRICT_ALIASES[name] || '' })))
-  const savedCrops = [...new Set([...(Array.isArray(profile.current_crops) ? profile.current_crops : []), ...(Array.isArray(profile.primary_crops) ? profile.primary_crops : [])])]
-  const [crop, setCrop] = useState('')
+  const savedCrops = profileCrops(profile)
+  const [crop, setCrop] = useState(profileCrop(profile))
   const [stage, setStage] = useState('')
   const [weather, setWeather] = useState(null)
   const [weatherState, setWeatherState] = useState('idle')
@@ -174,8 +190,8 @@ export function WeatherLandingPage({ districts, profile, apiBase, sessionId, ses
   const stageChoices = stages.map(value => ({ value, label: value, search: (STAGE_ALIASES[value] || []).join(' ') }))
 
   useEffect(() => {
-    if (!district && profile.district) setDistrict(profile.district)
-  }, [profile.district, district])
+    setDistrict(profile.district || '')
+  }, [profile.district])
 
   useEffect(() => {
     fetch(`${apiBase}/api/v1/locations/districts`)
@@ -185,10 +201,8 @@ export function WeatherLandingPage({ districts, profile, apiBase, sessionId, ses
   }, [apiBase])
 
   useEffect(() => {
-    if (crop && !savedCrops.includes(crop)) {
-      setCrop('')
-      setStage('')
-    }
+    setCrop(current => savedCrops.includes(current) ? current : (savedCrops[0] || ''))
+    setStage('')
   }, [profile.current_crops, profile.primary_crops])
 
   useEffect(() => {
@@ -279,12 +293,13 @@ export function WeatherLandingPage({ districts, profile, apiBase, sessionId, ses
 }
 
 export function CropPlanningLandingPage({ districts, profile, apiBase, sessionId, sessionToken, onBack, onAskChat }) {
-  const [crop, setCrop] = useState('')
+  const savedCrops = profileCrops(profile)
+  const [crop, setCrop] = useState(profileCrop(profile))
   const [sowingWindow, setSowingWindow] = useState('')
   const [region, setRegion] = useState(profile.district || '')
   const [districtOptions, setDistrictOptions] = useState(districts.map(name => ({ name, english_name: DISTRICT_ALIASES[name] || '' })))
-  const [area, setArea] = useState('')
-  const [areaUnit, setAreaUnit] = useState('acre')
+  const [area, setArea] = useState(profile.land_area ?? '')
+  const [areaUnit, setAreaUnit] = useState(profileAreaUnit(profile.land_unit))
   const [soil, setSoil] = useState(profile.soil_type || '')
   const [irrigation, setIrrigation] = useState(profile.irrigation_available || '')
   const [plan, setPlan] = useState(null)
@@ -310,10 +325,14 @@ export function CropPlanningLandingPage({ districts, profile, apiBase, sessionId
   }, [apiBase])
 
   useEffect(() => {
+    setCrop(current => savedCrops.includes(current) ? current : (savedCrops[0] || ''))
+    setRegion(profile.district || '')
+    setArea(profile.land_area ?? '')
+    setAreaUnit(profileAreaUnit(profile.land_unit))
     setSoil(profile.soil_type || '')
     setIrrigation(profile.irrigation_available || '')
-    if (!region && profile.district) setRegion(profile.district)
-  }, [profile.soil_type, profile.irrigation_available, profile.district])
+    setPlan(null)
+  }, [profile.district, profile.land_area, profile.land_unit, profile.soil_type, profile.irrigation_available, profile.current_crops, profile.primary_crops])
 
   const generatePlan = async () => {
     setPlanError('')
@@ -374,8 +393,8 @@ export function CropPlanningLandingPage({ districts, profile, apiBase, sessionId
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block text-sm font-bold text-ramu-dark">मिट्टी (इस प्लान के लिए)<select value={soil} onChange={event => { setSoil(event.target.value); setPlan(null) }} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">प्रोफ़ाइल से उपलब्ध नहीं</option><option>दोमट मिट्टी</option><option>बलुई मिट्टी</option><option>चिकनी मिट्टी</option><option>जलोढ़ मिट्टी</option></select></label>
-            <label className="block text-sm font-bold text-ramu-dark">सिंचाई (इस प्लान के लिए)<select value={irrigation} onChange={event => { setIrrigation(event.target.value); setPlan(null) }} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">प्रोफ़ाइल से उपलब्ध नहीं</option><option>वर्षा आधारित</option><option>नहर</option><option>ट्यूबवेल</option><option>बोरवेल</option><option>कुआँ</option></select></label>
+            <label className="block text-sm font-bold text-ramu-dark">मिट्टी (इस प्लान के लिए)<select value={soil} onChange={event => { setSoil(event.target.value); setPlan(null) }} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">प्रोफ़ाइल से उपलब्ध नहीं</option>{soil && !['दोमट मिट्टी', 'बलुई मिट्टी', 'चिकनी मिट्टी', 'जलोढ़ मिट्टी'].includes(soil) && <option value={soil}>{soil}</option>}<option>दोमट मिट्टी</option><option>बलुई मिट्टी</option><option>चिकनी मिट्टी</option><option>जलोढ़ मिट्टी</option></select></label>
+            <label className="block text-sm font-bold text-ramu-dark">सिंचाई (इस प्लान के लिए)<select value={irrigation} onChange={event => { setIrrigation(event.target.value); setPlan(null) }} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">प्रोफ़ाइल से उपलब्ध नहीं</option>{irrigation && !['वर्षा आधारित', 'नहर', 'ट्यूबवेल', 'बोरवेल', 'कुआँ'].includes(irrigation) && <option value={irrigation}>{irrigation}</option>}<option>वर्षा आधारित</option><option>नहर</option><option>ट्यूबवेल</option><option>बोरवेल</option><option>कुआँ</option></select></label>
           </div>
         </div>
 
@@ -397,9 +416,14 @@ export function CropPlanningLandingPage({ districts, profile, apiBase, sessionId
   )
 }
 
-export function CropHealthLandingPage({ onBack, onAskChat, onOpenPhotoUpload }) {
-  const [crop, setCrop] = useState('गेहूँ')
+export function CropHealthLandingPage({ profile, onBack, onAskChat, onOpenPhotoUpload }) {
+  const [crop, setCrop] = useState(profileCrop(profile) || 'गेहूँ')
   const [symptoms, setSymptoms] = useState(['पत्तियाँ पीली पड़ना'])
+
+  useEffect(() => {
+    const savedCrop = profileCrop(profile)
+    if (savedCrop) setCrop(savedCrop)
+  }, [profile.current_crops, profile.primary_crops])
 
   const symptomOptions = [
     'पत्तियाँ पीली पड़ना',
@@ -502,7 +526,7 @@ export function CropHealthLandingPage({ onBack, onAskChat, onOpenPhotoUpload }) 
 }
 
 export function MandiLandingPage({ districts, profile, apiBase, onBack, onAskChat }) {
-  const [crop, setCrop] = useState('गेहूँ')
+  const [crop, setCrop] = useState(profileCrop(profile) || 'गेहूँ')
   const [district, setDistrict] = useState(profile.district || districts[0])
   const [quintals, setQuintals] = useState('20')
   const [ratePerQuintal, setRatePerQuintal] = useState('')
@@ -511,6 +535,11 @@ export function MandiLandingPage({ districts, profile, apiBase, onBack, onAskCha
   const [priceRetry, setPriceRetry] = useState(0)
 
   const totalEstimate = (Number(quintals) || 0) * (Number(ratePerQuintal) || 0)
+
+  useEffect(() => {
+    setCrop(profileCrop(profile) || 'गेहूँ')
+    if (profile.district) setDistrict(profile.district)
+  }, [profile.district, profile.current_crops, profile.primary_crops])
 
   useEffect(() => {
     let active = true
@@ -635,6 +664,10 @@ export function SoilLandingPage({ profile, onBack, onAskChat }) {
   const [phRange, setPhRange] = useState('सामान्य (6.5 - 7.5)')
   const [residueMethod, setResidueMethod] = useState('मल्चिंग / हैप्पी सीडर')
 
+  useEffect(() => {
+    if (profile.soil_type) setSoilType(profile.soil_type)
+  }, [profile.soil_type])
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -726,18 +759,28 @@ export function SoilLandingPage({ profile, onBack, onAskChat }) {
 }
 
 export function ResidueManagementPage({ apiBase, profile, districts, sessionId, sessionToken, onBack, onAskChat }) {
-  const [crop, setCrop] = useState('गेहूँ')
+  const [crop, setCrop] = useState(profileCrop(profile) || 'गेहूँ')
   const [district, setDistrict] = useState(profile.district || '')
   const [districtOptions, setDistrictOptions] = useState(districts.map(name => ({ name, english_name: DISTRICT_ALIASES[name] || '' })))
-  const [area, setArea] = useState('')
-  const [areaUnit, setAreaUnit] = useState('acre')
-  const [residueType, setResidueType] = useState('गेहूँ का अवशेष')
+  const [area, setArea] = useState(profile.land_area ?? '')
+  const [areaUnit, setAreaUnit] = useState(profileAreaUnit(profile.land_unit))
+  const [residueType, setResidueType] = useState(residueLabelForCrop(profileCrop(profile) || 'गेहूँ'))
   const [quantity, setQuantity] = useState('')
   const [machinery, setMachinery] = useState('')
   const [intendedUse, setIntendedUse] = useState('खेत में प्रबंधन')
   const [result, setResult] = useState(null)
   const [state, setState] = useState('idle')
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    const savedCrop = profileCrop(profile) || 'गेहूँ'
+    setCrop(savedCrop)
+    setDistrict(profile.district || '')
+    setArea(profile.land_area ?? '')
+    setAreaUnit(profileAreaUnit(profile.land_unit))
+    setResidueType(residueLabelForCrop(savedCrop))
+    setResult(null)
+  }, [profile.district, profile.land_area, profile.land_unit, profile.current_crops, profile.primary_crops])
 
   useEffect(() => {
     fetch(`${apiBase}/api/v1/locations/districts`).then(response => response.ok ? response.json() : Promise.reject(new Error('districts unavailable'))).then(data => { if (Array.isArray(data.districts)) setDistrictOptions(data.districts) }).catch(() => {})
@@ -763,7 +806,7 @@ export function ResidueManagementPage({ apiBase, profile, districts, sessionId, 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <label className="text-sm font-bold text-ramu-dark">फसल<select value={crop} onChange={event => setCrop(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option>गेहूँ</option><option>धान</option></select></label>
         <label className="text-sm font-bold text-ramu-dark">जिला<div className="mt-1"><SearchableOptionField value={district} placeholder="जिला खोजें" options={districtChoices} onSelect={setDistrict} ariaLabel="जिला खोजें" /></div></label>
-        <label className="text-sm font-bold text-ramu-dark">खेत का क्षेत्रफल<div className="mt-1 flex gap-2"><input type="number" min="0.01" step="0.01" value={area} onChange={event => setArea(event.target.value)} className="w-1/2 rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="क्षेत्र" /><select value={areaUnit} onChange={event => setAreaUnit(event.target.value)} className="flex-1 rounded-xl border-2 border-gray-200 px-3 py-3"><option value="acre">एकड़</option><option value="hectare">हेक्टेयर</option></select></div></label>
+        <label className="text-sm font-bold text-ramu-dark">खेत का क्षेत्रफल<div className="mt-1 flex gap-2"><input type="number" min="0.01" step="0.01" value={area} onChange={event => setArea(event.target.value)} className="w-1/2 rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="क्षेत्र" /><select value={areaUnit} onChange={event => setAreaUnit(event.target.value)} className="flex-1 rounded-xl border-2 border-gray-200 px-3 py-3"><option value="acre">एकड़</option><option value="hectare">हेक्टेयर</option><option value="bigha" disabled>बीघा (रूपांतरण उपलब्ध नहीं)</option></select></div></label>
         <label className="text-sm font-bold text-ramu-dark">अवशेष प्रकार<select value={residueType} onChange={event => setResidueType(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option>गेहूँ का अवशेष</option><option>धान का पुआल</option></select></label>
         <label className="text-sm font-bold text-ramu-dark">अनुमानित मात्रा (वैकल्पिक)<input type="number" min="0" step="0.1" value={quantity} onChange={event => setQuantity(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3" placeholder="टन" /></label>
         <label className="text-sm font-bold text-ramu-dark">उपलब्ध मशीनरी<select value={machinery} onChange={event => setMachinery(event.target.value)} className="mt-1 w-full rounded-xl border-2 border-gray-200 px-3 py-3"><option value="">कोई नहीं/पता नहीं</option><option>Happy Seeder</option><option>Super Seeder</option><option>Straw Baler</option><option>Rotavator</option><option>Residue collection service</option></select></label>

@@ -1068,6 +1068,7 @@ function App() {
         )}
         {activePage === 'health' && (
           <CropHealthLandingPage
+            profile={profile}
             onBack={() => setActivePage('home')}
             onAskChat={(prompt) => openChatWithAction({ quickPrompt: prompt })}
             onOpenPhotoUpload={() => openChatWithAction({ openPhoto: true })}
